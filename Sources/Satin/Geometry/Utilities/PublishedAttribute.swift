@@ -145,11 +145,12 @@ public final class PublishedAttribute: VertexAttribute {
         let buffer = try allocator.makeBuffer(length: max(elementStride * values.count, elementStride),
                                               memoryClass: .cpuWrites,
                                               label: label)
-        values.withUnsafeBytes { bytes in
-            if let baseAddress = bytes.baseAddress {
-                buffer.contents().copyMemory(from: baseAddress, byteCount: bytes.count)
-            }
-        }
+        // Not `values.withUnsafeBytes { ... }`: Swift 6.2.1's optimizer compiled that closure to
+        // leave `buffer.contents()` in the error register, so the copy "threw" the buffer's address
+        // in Release builds and Array to Stream crashed Fabric. Copying without a closure avoids it.
+        let destination = UnsafeMutableBufferPointer(start: buffer.contents().bindMemory(to: Element.self, capacity: values.count),
+                                                     count: values.count)
+        _ = destination.initialize(from: values)
         return PublishedAttribute(adopting: buffer, layout: layout, count: values.count, isCPUWritten: true)
     }
 

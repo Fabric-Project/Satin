@@ -19,6 +19,9 @@ public enum PointAttribute: Hashable {
     case texcoord
     /// Size in pixels, multiplying a material's point size.
     case size
+    /// Where each point was last frame, in the same space as `position`: materials that output
+    /// velocity measure each point's own motion from it, not just its object's and the camera's.
+    case previousPosition
     case custom(String)
 
     /// The slot this attribute always takes, or nil for a custom one.
@@ -29,6 +32,7 @@ public enum PointAttribute: Hashable {
             case .color: return .Color
             case .texcoord: return .Texcoord
             case .size: return .PointSize
+            case .previousPosition: return .PreviousPosition
             case .custom: return nil
         }
     }

@@ -184,19 +184,17 @@ open class Geometry {
     public var vertexLayoutID: Int { internedVertexLayout.layoutID(for: vertexDescriptor) }
     public var tessellationDescriptor: TessellationDescriptor? { nil }
 
+    /// Every attribute, by slot. Changed only with the typed tables below, and announced only by
+    /// `attributesChanged(layoutChanged:)` once they all agree: an observer reading the vertex
+    /// descriptor during a change would otherwise cache the old layout.
     public private(set) var vertexAttributes: [VertexAttributeIndex: VertexAttribute] = [:] {
-        didSet {
-            positionAttribute = vertexAttributes[.Position]
-            // Clear first: setting the flag tells meshes, which read the new layout at once.
-            if !replacementKeepsVertexLayout {
-                cachedVertexDescriptor = nil
-            }
-            _updateVertexBuffers = true
-        }
+        didSet { positionAttribute = vertexAttributes[.Position] }
     }
-    /// Set while one published attribute replaces another with the same layout: the vertex
-    /// descriptor stays as it is, so points published every frame don't rebuild it.
-    private var replacementKeepsVertexLayout = false
+    /// Depth of `changeAttributes` calls in progress: changes inside are announced once, at the end.
+    private var attributeChangeDepth = 0
+    /// Changes made inside `changeAttributes` not yet announced: nil for none, true when one of
+    /// them changed the layout.
+    private var pendingAttributeChange: Bool?
     private var bufferAttributes: [VertexAttributeIndex: BufferAttribute] = [:]
     private var interleavedAttributes: [VertexAttributeIndex: InterleavedBufferAttribute] = [:]
     /// Bound as published: never uploaded or observed, since their contents never change.
@@ -385,22 +383,28 @@ open class Geometry {
     /// The slots the last `setPoints` bound, to unbind the ones the next points don't have.
     private var boundPointSlots = ContiguousArray<VertexAttributeIndex>()
     /// The last points connect to nothing (an empty index list or strips), so there is nothing to draw.
-    private var drawsNothing = false
-    /// The last points' GPU-written count, drawn instead of `vertexCount`.
-    private var drawArguments: PointsDrawArguments?
+    /// Readable, for code that reads a geometry's primitives itself.
+    public private(set) var drawsNothing = false
+    /// The last points' GPU-written count, drawn instead of `vertexCount`, which is then only the
+    /// capacity. Readable, for code that reads a geometry's vertices itself, on the GPU.
+    public private(set) var drawArguments: PointsDrawArguments?
 
     /// Draws `points` from now on, in place of whatever points, bounds and indices this geometry
     /// had: every attribute in its resolved slot, and the topology's indices where they apply.
     /// Strips need a strip primitive (`.lineStrip`, `.triangleStrip`); other primitives draw the
     /// points in order. Draws already recorded keep the points they were recorded with.
     public func setPoints(_ points: Points) {
-        for index in boundPointSlots where !points.slots.contains(where: { $0.index == index }) {
-            removeAttribute(index)
-        }
-        boundPointSlots.removeAll(keepingCapacity: true)
-        for slot in points.slots {
-            addAttribute(slot.attribute, for: slot.index)
-            boundPointSlots.append(slot.index)
+        // One change for the whole set: observers never see some slots from the old points and
+        // some from the new.
+        changeAttributes {
+            for index in boundPointSlots where !points.slots.contains(where: { $0.index == index }) {
+                removeAttribute(index)
+            }
+            boundPointSlots.removeAll(keepingCapacity: true)
+            for slot in points.slots {
+                addAttribute(slot.attribute, for: slot.index)
+                boundPointSlots.append(slot.index)
+            }
         }
 
         drawsNothing = points.drawsNothing
@@ -436,7 +440,7 @@ open class Geometry {
 
     /// Records this geometry's vertex buffers and its joint palette: the context's when a posed view
     /// gives one, otherwise its own when skinned.
-    final func recordBindings(in context: GeometryDrawContext) throws {
+    public final func recordBindings(in context: GeometryDrawContext) throws {
         if !vertexBufferBindingsAreCurrent {
             vertexBufferBindings = ContiguousArray(vertexBuffers
                 .map { (index: $0.key, buffer: $0.value, offset: vertexBufferOffsets[$0.key, default: 0]) }
@@ -520,15 +524,17 @@ open class Geometry {
 
     public func addAttribute(_ attribute: VertexAttribute, for index: VertexAttributeIndex) {
         let replacedAttribute = vertexAttributes[index]
+        // One published attribute replacing another with the same layout keeps the vertex
+        // descriptor as it is, so points published every frame don't rebuild it.
+        var keepsLayout = false
         if let replacedPublished = replacedAttribute as? PublishedAttribute,
            let published = attribute as? PublishedAttribute,
            replacedPublished.layout == published.layout,
            replacedPublished.stepRate == published.stepRate,
            replacedPublished.stepFunction == published.stepFunction {
-            replacementKeepsVertexLayout = true
+            keepsLayout = true
         }
         vertexAttributes[index] = attribute
-        replacementKeepsVertexLayout = false
         if let bufferAttribute = attribute as? BufferAttribute {
             bufferAttributes[index] = bufferAttribute
             interleavedAttributes.removeValue(forKey: index)
@@ -551,6 +557,7 @@ open class Geometry {
         if let replacedAttribute, replacedAttribute !== attribute {
             stopObservingIfUnused(replacedAttribute)
         }
+        attributesChanged(layoutChanged: !keepsLayout)
     }
 
     public func removeAttribute(_ index: VertexAttributeIndex) {
@@ -564,6 +571,7 @@ open class Geometry {
                 vertexBufferOffsets.removeValue(forKey: index.bufferIndex)
             }
             stopObservingIfUnused(attribute)
+            attributesChanged(layoutChanged: true)
         }
     }
 
@@ -580,6 +588,44 @@ open class Geometry {
         boundPointSlots.removeAll()
         drawsNothing = false
         drawArguments = nil
+        attributesChanged(layoutChanged: true)
+    }
+
+    /// Runs `changes`, a series of attribute changes, and announces them once when it returns,
+    /// so observers see the final state, never one partway through.
+    public func changeAttributes(_ changes: () throws -> Void) rethrows {
+        attributeChangeDepth += 1
+        defer {
+            attributeChangeDepth -= 1
+            if attributeChangeDepth == 0, let layoutChanged = pendingAttributeChange {
+                pendingAttributeChange = nil
+                announceAttributeChange(layoutChanged: layoutChanged)
+            }
+        }
+        try changes()
+    }
+
+    /// Called after an attribute change, once `vertexAttributes` and the typed tables the vertex
+    /// descriptor is built from all hold it. Inside `changeAttributes`, held until it ends.
+    private func attributesChanged(layoutChanged: Bool) {
+        if layoutChanged {
+            // Cleared now as well as when announced: anything reading the descriptor in between
+            // builds it from the tables as they now are, and the announcement clears that too.
+            cachedVertexDescriptor = nil
+        }
+        if attributeChangeDepth > 0 {
+            pendingAttributeChange = (pendingAttributeChange ?? false) || layoutChanged
+        } else {
+            announceAttributeChange(layoutChanged: layoutChanged)
+        }
+    }
+
+    private func announceAttributeChange(layoutChanged: Bool) {
+        if layoutChanged {
+            cachedVertexDescriptor = nil
+        }
+        // Tells meshes, which read the new layout at once: last, so they read a finished one.
+        _updateVertexBuffers = true
     }
 
     /// Unregisters from the buffers behind every attribute.

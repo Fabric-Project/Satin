@@ -121,6 +121,34 @@ final class SkinningTests: XCTestCase {
         XCTAssertGreaterThan(Double(differing) / Double(settled.count), 0.01, "Motion between poses must reach the velocity output")
     }
 
+    /// Points' `previousPosition` binds to `PreviousPosition`, so each point's own motion reaches
+    /// velocity: the same current points write none when they came from where they are, and some
+    /// when they came from elsewhere.
+    func testPointsPreviousPositionDrivesVelocity() throws {
+        let quad: ContiguousArray<simd_float3> = [[-0.5, -0.5, 0], [0.5, -0.5, 0], [0.5, 0.5, 0],
+                                                  [-0.5, -0.5, 0], [0.5, 0.5, 0], [-0.5, 0.5, 0]]
+        func render(previous: ContiguousArray<simd_float3>) throws -> [UInt16] {
+            try renderVelocityFrames(frameCount: 2) { context in
+                let allocator = context.gpuAllocator
+                let points = try! Points(attributes: [
+                    (.position, try! PublishedAttribute.publishing(quad, scalar: .float32, components: 3, allocator: allocator)),
+                    (.previousPosition, try! PublishedAttribute.publishing(previous, scalar: .float32, components: 3, allocator: allocator)),
+                ], topology: .implicit, bounds: .unknown)
+                XCTAssertEqual(points.slots.map(\.index), [.Position, .PreviousPosition])
+                let mesh = Mesh(context: context, label: "Quad", geometry: Geometry(context: context, points: points, primitiveType: .triangle),
+                                material: VelocityMaterial(context: context))
+                mesh.cullMode = .none
+                return Object(context: context, label: "Scene", [mesh])
+            } beforeFrame: { _ in }[1]
+        }
+
+        let still = try render(previous: quad)
+        let moved = try render(previous: ContiguousArray(quad.map { $0 - simd_float3(0.3, 0, 0) }))
+        // The sign bit is masked: the shader negates y, so zero velocity can read as -0.
+        XCTAssertFalse(still.contains { $0 & 0x7FFF != 0 }, "Points that came from where they are write zero velocity")
+        XCTAssertTrue(moved.contains { $0 & 0x7FFF != 0 }, "Points that moved write velocity")
+    }
+
     func testInstanceMotionReachesVelocityAndSettles() throws {
         let offsets: [Float] = [-0.9, 0.0, 0.9]
         var instanced: InstancedMesh?
