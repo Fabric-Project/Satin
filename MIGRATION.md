@@ -2,6 +2,22 @@
 
 Satin now records every draw into plain-data render packets and encodes them per pass, instead of each object encoding itself into the live render encoder. Rendering the same scene more than once a frame (an Iterator, a render-to-texture) uses one **submission** with a **record** per iteration, in place of repeated encoding. This guide lists every public change and what to write instead.
 
+## Named attributes
+
+Attributes are added and found by name; slots are Satin's to assign.
+
+- `geometry.addAttribute(attribute, for: .Normal)` → `geometry.addAttribute(attribute, named: .normal)`. Likewise `getAttribute(named:)`, `hasAttribute(named:)`, `removeAttribute(named:)`.
+- A custom slot you used for your own data (`for: .Custom0`) becomes a custom name: `named: .custom("myData")`. Read it in a shader as `in.myData`, or its buffer at `SATIN_BUFFER_MYDATA`; from Swift, `geometry.location(of: .custom("myData"))`.
+- `PointAttribute` is now `AttributeName`. `points.slots` is gone: use `AttributeBindings.bindings(for: points)`.
+- `geometry.vertexAttributes[slot]` → `geometry.getAttribute(named:)`; iterate `geometry.attributeBindings` for every name.
+- `material.vertexDescriptor` and `shader.vertexDescriptor` are read-only. `material.vertexDescriptor = geometry.vertexDescriptor` → `material.setVertexLayout(of: geometry)`, which brings the attributes' names with the layout. For a layout with no Satin geometry behind it (buffers you bind yourself), describe it with a `Geometry` that holds no vertices, as `ARLidarMesh` does. `ARLidarMeshVertexDescriptor()` is removed.
+- Shaders: `in.custom9` → `in.size`, `in.custom10` → `in.previousPosition`; `HAS_CUSTOM9` → `HAS_SIZE`, `HAS_CUSTOM10` → `HAS_PREVIOUSPOSITION`. StrokeGeometry's `in.custom0`–`in.custom2` → `in.strokeShape`, `in.strokeCore`, `in.strokeNeighbor`.
+- Rebuild every plugin against the new Satin: public types changed.
+
+## GPU-authored point strips
+
+Exhaustive switches over `PointTopology` must handle `.gpuStrips(GPUPointStrips)`. A producer supplies ordered, nonoverlapping 16-byte records (`uint4(start, count, closed, 0)`) and uint32 indices separated/padded with `UInt32.max` restarts. Ranges and indices must stay within live points. Publish new immutable buffers for each result; validation checks buffer extents, not GPU contents. `Points.drawArguments` is allowed with GPU strips and counts packed live points. Strip draws use the supplied index buffer, while point/list draws use the live count. GPU tessellation accepts these strips; CPU tessellation returns nil. `ElementBuffer(adopting:type:count:)` is available for GPU-written indices.
+
 ## Encoding happens on the thread that draws
 
 Satin encodes into the caller's command buffer on the thread that calls it. Raw Metal, MPS and Satin work in that buffer keep call order. Each scene and its renderer have one execution owner; concurrent mutation is not supported. Thread scheduling and UI-to-execution handoff are deferred.

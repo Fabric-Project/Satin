@@ -44,21 +44,38 @@ vertex BasicTextureVertexData basicTextureVertex(
     return out;
 }
 
+inline float4 basicTextureColorOf(BasicTextureVertexData in, constant BasicTextureUniforms &uniforms, float4 texSample) {
+#if defined(HAS_COLOR)
+    return uniforms.color * in.color * texSample;
+#else
+    return uniforms.color * texSample;
+#endif
+}
+
 fragment FragmentOutput basicTextureFragment(
     BasicTextureVertexData in [[stage_in]],
     constant BasicTextureUniforms &uniforms [[buffer(FragmentBufferMaterialUniforms)]],
     texture2d<float> tex [[texture(FragmentTextureCustom0)]],
     sampler texSampler [[sampler(FragmentSamplerCustom0)]]
     SATIN_POINT_SPRITE_FRAGMENT_DATA
+    SATIN_SHADOW_ALPHA_FRAGMENT_DATA
     SATIN_ALPHA_OIT_FRAGMENT_DATA) {
     const float2 uv = applyTextureTransform(in.texcoord, uniforms.textureTransform);
     const float4 texSample = tex.sample(texSampler, uv);
     if (texSample.a == 0.0) { discard_fragment(); }
 
-#if defined(HAS_COLOR)
-    const float4 color = SATIN_POINT_SPRITE(uniforms.color * in.color * texSample);
-#else
-    const float4 color = SATIN_POINT_SPRITE(uniforms.color * texSample);
-#endif
+    const float4 color = SATIN_POINT_SPRITE(basicTextureColorOf(in, uniforms, texSample));
+    SATIN_ALPHA_CUTOFF(color.a);
     return buildColorFragmentOutput(half4(color) SATIN_ALPHA_OIT_FORWARD_ARGS);
+}
+
+fragment void basicTextureShadowFragment(
+    BasicTextureVertexData in [[stage_in]],
+    constant BasicTextureUniforms &uniforms [[buffer(FragmentBufferMaterialUniforms)]],
+    texture2d<float> tex [[texture(FragmentTextureCustom0)]],
+    sampler texSampler [[sampler(FragmentSamplerCustom0)]]
+    SATIN_POINT_SPRITE_FRAGMENT_DATA
+    SATIN_SHADOW_ALPHA_FRAGMENT_DATA) {
+    const float4 texSample = satinShadowAlphaSample(tex, texSampler, applyTextureTransform(in.texcoord, uniforms.textureTransform));
+    SATIN_SHADOW_ALPHA(SATIN_POINT_SPRITE(basicTextureColorOf(in, uniforms, texSample)).a, in.position);
 }

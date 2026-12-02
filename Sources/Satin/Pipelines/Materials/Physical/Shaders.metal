@@ -91,6 +91,17 @@ vertex CustomVertexData physicalVertex(
     return out;
 }
 
+fragment void physicalShadowFragment(
+    CustomVertexData in [[stage_in]],
+    // Only the maps alpha reads: `PbrTextures.metal` is included once, by the fragment below.
+    texture2d<float> baseColorMap [[texture(PBRTextureBaseColor)]],
+    texture2d<float> alphaMap [[texture(PBRTextureAlpha)]],
+    constant PhysicalUniforms &uniforms [[buffer(FragmentBufferMaterialUniforms)]]
+    SATIN_POINT_SPRITE_FRAGMENT_DATA
+    SATIN_SHADOW_ALPHA_FRAGMENT_DATA) {
+#include "Chunks/PbrShadowAlpha.metal"
+}
+
 fragment FragmentOutput physicalFragment(
     CustomVertexData in [[stage_in]],
 // inject lighting args
@@ -107,6 +118,7 @@ fragment FragmentOutput physicalFragment(
 #include "Chunks/PbrTextures.metal"
     constant PhysicalUniforms &uniforms [[buffer(FragmentBufferMaterialUniforms)]]
     SATIN_POINT_SPRITE_FRAGMENT_DATA
+    SATIN_SHADOW_ALPHA_FRAGMENT_DATA
     SATIN_ALPHA_OIT_FRAGMENT_DATA) {
     float4 outColor;
 
@@ -119,6 +131,7 @@ fragment FragmentOutput physicalFragment(
         pixel.material.alpha = sprited.a;
     }
 #endif
+#include "Chunks/PbrAlphaCutoff.metal"
 
     SurfaceOutput surface;
 #include "Chunks/PixelInfoSurfaceOutput.metal"

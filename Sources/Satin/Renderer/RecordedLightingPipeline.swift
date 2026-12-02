@@ -57,7 +57,9 @@ final class RecordedLightingPipelineState {
         if let layout, let descriptor = layout.vertexDescriptor.copy() as? MTLVertexDescriptor {
             self.layout = DrawLayout(vertexDescriptor: descriptor, vertexLayoutID: layout.vertexLayoutID,
                                      skinning: layout.skinning, instancing: layout.instancing,
-                                     castShadow: layout.castShadow, receiveShadow: layout.receiveShadow, points: layout.points)
+                                     castShadow: layout.castShadow, receiveShadow: layout.receiveShadow, points: layout.points,
+                                     attributeBindings: layout.attributeBindings, attributeNamesID: layout.attributeNamesID,
+                                     attributeLocations: layout.attributeLocations)
         } else {
             self.layout = layout
         }
@@ -75,7 +77,8 @@ final class RecordedLightingPipelineState {
             guard stored.vertexLayoutID == incoming.vertexLayoutID,
                   stored.skinning == incoming.skinning, stored.instancing == incoming.instancing,
                   stored.castShadow == incoming.castShadow, stored.receiveShadow == incoming.receiveShadow,
-                  stored.points == incoming.points
+                  stored.points == incoming.points,
+                  stored.attributeNamesID == incoming.attributeNamesID
             else { return false }
         default: return false
         }

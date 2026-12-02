@@ -134,40 +134,40 @@ func loadMesh(mdlMesh: MDLMesh, context: Context, textureLoader: MTKTextureLoade
 
             for attribute in attributes {
                 let offset = attribute.offset
-                guard let attributeIndex = VertexAttributeIndex(name: attribute.name) else {
+                guard let attributeName = AttributeName(modelIOName: attribute.name) else {
                     print("Vertex attribute not supported: \(attribute.name)")
                     continue
                 }
                 // Loaded by `loadJointInfluences`, in the layout Satin skins with.
-                if attributeIndex == .JointIndices || attributeIndex == .JointWeights { continue }
+                if attributeName == .jointIndices || attributeName == .jointWeights { continue }
                 switch attribute.format {
                     case .float4:
                         geometry.addAttribute(
                             Float4InterleavedBufferAttribute(
                                 parent: parent,
                                 offset: offset
-                            ), for: attributeIndex
+                            ), named: attributeName
                         )
                     case .float3:
                         geometry.addAttribute(
                             Float3InterleavedBufferAttribute(
                                 parent: parent,
                                 offset: offset
-                            ), for: attributeIndex
+                            ), named: attributeName
                         )
                     case .float2:
                         geometry.addAttribute(
                             Float2InterleavedBufferAttribute(
                                 parent: parent,
                                 offset: offset
-                            ), for: attributeIndex
+                            ), named: attributeName
                         )
                     case .float:
                         geometry.addAttribute(
                             FloatInterleavedBufferAttribute(
                                 parent: parent,
                                 offset: offset
-                            ), for: attributeIndex
+                            ), named: attributeName
                         )
                     default:
                         print("Format not supported: \(attribute.name), \(attribute.format)")
@@ -176,45 +176,45 @@ func loadMesh(mdlMesh: MDLMesh, context: Context, textureLoader: MTKTextureLoade
         }
         else {
             for attribute in attributes {
-                guard let attributeIndex = VertexAttributeIndex(name: attribute.name) else {
+                guard let attributeName = AttributeName(modelIOName: attribute.name) else {
                     print("Vertex attribute not supported: \(attribute.name)")
                     continue
                 }
                 // Loaded by `loadJointInfluences`, in the layout Satin skins with.
-                if attributeIndex == .JointIndices || attributeIndex == .JointWeights { continue }
+                if attributeName == .jointIndices || attributeName == .jointWeights { continue }
                 switch attribute.format {
                     case .float4:
                         let ptr = bytes.bindMemory(to: simd_float4.self, capacity: count)
                         let data = Array(UnsafeBufferPointer(start: ptr, count: count))
                         geometry.addAttribute(
-                            Float4BufferAttribute(defaultValue: .one, data: data), for: attributeIndex
+                            Float4BufferAttribute(defaultValue: .one, data: data), named: attributeName
                         )
                     case .float3:
                         if stride == MemoryLayout<MTLPackedFloat3>.stride {
                             let ptr = bytes.bindMemory(to: MTLPackedFloat3.self, capacity: count)
                             let data = Array(UnsafeBufferPointer(start: ptr, count: count))
                             geometry.addAttribute(
-                                PackedFloat3BufferAttribute(defaultValue: MTLPackedFloat3Make(0, 0, 0), data: data), for: attributeIndex
+                                PackedFloat3BufferAttribute(defaultValue: MTLPackedFloat3Make(0, 0, 0), data: data), named: attributeName
                             )
                         }
                         else if stride == MemoryLayout<simd_float3>.stride {
                             let ptr = bytes.bindMemory(to: simd_float3.self, capacity: count)
                             let data = Array(UnsafeBufferPointer(start: ptr, count: count))
                             geometry.addAttribute(
-                                Float3BufferAttribute(defaultValue: .zero, data: data), for: attributeIndex
+                                Float3BufferAttribute(defaultValue: .zero, data: data), named: attributeName
                             )
                         }
                     case .float2:
                         let ptr = bytes.bindMemory(to: simd_float2.self, capacity: count)
                         let data = Array(UnsafeBufferPointer(start: ptr, count: count))
                         geometry.addAttribute(
-                            Float2BufferAttribute(defaultValue: .zero, data: data), for: attributeIndex
+                            Float2BufferAttribute(defaultValue: .zero, data: data), named: attributeName
                         )
                     case .float:
                         let ptr = bytes.bindMemory(to: Float.self, capacity: count)
                         let data = Array(UnsafeBufferPointer(start: ptr, count: count))
                         geometry.addAttribute(
-                            FloatBufferAttribute(defaultValue: .zero, data: data), for: attributeIndex
+                            FloatBufferAttribute(defaultValue: .zero, data: data), named: attributeName
                         )
                     default:
                         print("Format not supported: \(attribute.name), \(attribute.format)")

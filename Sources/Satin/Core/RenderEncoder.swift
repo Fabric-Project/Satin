@@ -388,6 +388,7 @@ open class RenderEncoder {
         let lightRevision: UInt64
         let shadowIndex: Int
         let projectorIndex: Int
+        let keptHidden: Bool
     }
 
     private var uploadedLights: [UploadedLight] = []
@@ -727,7 +728,8 @@ open class RenderEncoder {
                 self.shadowsToDraw = shadowsToDraw
             }
             shadowsToDraw.removeAll(keepingCapacity: true)
-            for light in renderCollection.lights where light.castShadow && light.shadow.shouldRender {
+            // A hidden light keeps its shadow's slot, but nothing draws it.
+            for light in renderCollection.lights where light.castShadow && light.shadow.shouldRender && !light.keptHidden {
                 shadowsToDraw.append(light.shadow)
             }
             preparedPasses.append(contentsOf: try shadowCasterRecording.prepare(shadowsToDraw, context: context,
@@ -2337,7 +2339,7 @@ open class RenderEncoder {
                 let uploaded = uploadedLights[index]
                 if uploaded.identity != identity(at: index) || uploaded.worldRevision != light.worldRevision
                     || uploaded.lightRevision != light.lightRevision || uploaded.shadowIndex != light.shadowIndex
-                    || uploaded.projectorIndex != light.projectorIndex
+                    || uploaded.projectorIndex != light.projectorIndex || uploaded.keptHidden != light.keptHidden
                 {
                     changed = true
                     break
@@ -2357,9 +2359,10 @@ open class RenderEncoder {
                 worldRevision: light.worldRevision,
                 lightRevision: light.lightRevision,
                 shadowIndex: light.shadowIndex,
-                projectorIndex: light.projectorIndex
+                projectorIndex: light.projectorIndex,
+                keptHidden: light.keptHidden
             ))
-            uploadedLightData.append(light.data)
+            uploadedLightData.append(light.collectedData)
         }
         lightDataUploadCount += 1
     }
@@ -2416,6 +2419,11 @@ open class RenderEncoder {
             else { continue }
 
             let shadow = light.shadow
+            // A light hidden since before its shadow first drew still takes a map, so its slot
+            // and the textures bound with it are the same whether it is seen or not.
+            if light.keptHidden, shadow.textures.isEmpty {
+                shadow.prepareForDrawing(context: context)
+            }
             let shadowTextures = shadow.textures
             let shadowMatrices = shadow.matrices
             guard !shadowTextures.isEmpty,
@@ -2428,7 +2436,8 @@ open class RenderEncoder {
             directShadowLights.append(light)
             directShadowData.append(
                 ShadowData(
-                    strength: shadow.strength,
+                    // None while hidden: the shader reads full light, whatever the map holds.
+                    strength: light.keptHidden ? 0 : shadow.strength,
                     bias: shadow.bias,
                     normalBias: shadow.normalBias,
                     radius: shadow.radius,

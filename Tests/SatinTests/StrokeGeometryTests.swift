@@ -129,11 +129,11 @@ final class StrokeGeometryTests: XCTestCase {
         let style = Stroke.Style(width: 0.2, join: .round, cap: .round)
         geometry.update(points: zigzag, closed: false, style: style)
         geometry.update()
-        let tessellated = try XCTUnwrap((geometry.getAttribute(.Position) as? InterleavedBufferAttribute)?.parent.data)
+        let tessellated = try XCTUnwrap((geometry.getAttribute(named: .position) as? InterleavedBufferAttribute)?.parent.data)
         for frame in 0 ..< 5 {
             geometry.update(points: zigzag, closed: false, style: style)
             geometry.update()
-            XCTAssertEqual((geometry.getAttribute(.Position) as? InterleavedBufferAttribute)?.parent.data, tessellated, "frame \(frame)")
+            XCTAssertEqual((geometry.getAttribute(named: .position) as? InterleavedBufferAttribute)?.parent.data, tessellated, "frame \(frame)")
         }
     }
 
@@ -288,7 +288,7 @@ final class StrokeGeometryTests: XCTestCase {
     }
 
     private func colors(of geometry: Geometry) throws -> [simd_float4] {
-        let color = try XCTUnwrap(geometry.getAttribute(.Color) as? InterleavedBufferAttribute)
+        let color = try XCTUnwrap(geometry.getAttribute(named: .color) as? InterleavedBufferAttribute)
         let data = try XCTUnwrap(color.parent.data)
         return (0 ..< color.parent.count).map { vertexIndex in
             data.advanced(by: vertexIndex * color.parent.stride).load(fromByteOffset: color.offset, as: simd_float4.self)
@@ -435,7 +435,7 @@ final class StrokeGeometryTests: XCTestCase {
         XCTAssertTrue(pieces.vertexRanges[1].isEmpty, "A butt-capped dot draws nothing and keeps its index")
         XCTAssertEqual(pieces.centers[0], [1, 0, 0])
         XCTAssertEqual(pieces.sizes[0], 1, accuracy: 1e-5)
-        XCTAssertTrue(geometry.hasAttribute(.JointIndices))
+        XCTAssertTrue(geometry.hasAttribute(named: .jointIndices))
     }
 
     func testGroupsMakeAParentBeforeItsChildren() throws {
@@ -464,7 +464,7 @@ final class StrokeGeometryTests: XCTestCase {
         let line = [Stroke(points: [[0, 0, 0], [1, 0, 0]])]
         geometry.update(strokes: line)
         XCTAssertNil(geometry.pieces)
-        XCTAssertFalse(geometry.hasAttribute(.JointIndices))
+        XCTAssertFalse(geometry.hasAttribute(named: .jointIndices))
         geometry.update(strokes: line, pieces: .strokes)
         XCTAssertNotNil(geometry.pieces)
         geometry.update(strokes: line + line, pieces: .strokes)
@@ -474,14 +474,14 @@ final class StrokeGeometryTests: XCTestCase {
         geometry.update(strokes: line, pieces: .strokes)
         geometry.update(strokes: line)
         XCTAssertNil(geometry.pieces)
-        XCTAssertFalse(geometry.hasAttribute(.JointIndices))
+        XCTAssertFalse(geometry.hasAttribute(named: .jointIndices))
         geometry.update(strokes: line, pieces: .groups([0, 1, 2]))
         XCTAssertNil(geometry.pieces, "Groups must have one value per stroke")
     }
 
     private func vertices(of geometry: Geometry) throws -> [(position: simd_float3, texcoord: simd_float2)] {
-        let position = try XCTUnwrap(geometry.getAttribute(.Position) as? InterleavedBufferAttribute)
-        let texcoord = try XCTUnwrap(geometry.getAttribute(.Texcoord) as? InterleavedBufferAttribute)
+        let position = try XCTUnwrap(geometry.getAttribute(named: .position) as? InterleavedBufferAttribute)
+        let texcoord = try XCTUnwrap(geometry.getAttribute(named: .texcoord) as? InterleavedBufferAttribute)
         let buffer = position.parent
         guard buffer.count > 0 else { return [] }
         let data = try XCTUnwrap(buffer.data)

@@ -147,11 +147,14 @@ public enum GPUStrokeTessellation {
 
     public enum TessellationError: Error, Equatable {
         /// Positions must be float32 with three or more components; colors float32 with four;
-        /// sizes float32 with one; each at 4-byte-aligned offsets and strides.
-        case unsupportedLayout(PointAttribute)
+        /// sizes float32 with one; normals float32 with three; rotations float32 with four; each at
+        /// 4-byte-aligned offsets and strides.
+        case unsupportedLayout(AttributeName)
         /// The ribbons could need more than `maximumVertexCount(device:)` vertices: fewer points, round
         /// segments or dashes per segment draw them.
         case tooManyVertices(Int)
+        /// An index list has no line order to follow, so only implicit points and strips are stroked.
+        case unsupportedTopology
     }
 
     /// The bytes each vertex reserves: position, normal and color float4s and a float2 texcoord.
@@ -208,7 +211,7 @@ public enum GPUStrokeTessellation {
     static func capTriangles(_ style: Stroke.Style) -> Int {
         switch style.cap {
             case .round: return roundResolution(style)
-            case .square: return 2
+            case .square: return 4
             case .butt: return 0
         }
     }
@@ -226,6 +229,9 @@ public enum GPUStrokeTessellation {
         max(2 * roundResolution(style), 8)
     }
 
+    /// The most sections a segment twists in, one an eighth of a turn (`twistSections` in the kernel).
+    static let maximumTwistSections = 4
+
     static func piecesPerSegment(_ options: Options) -> Int {
         options.isDashing ? min(max(options.dashesPerSegment, 1), 64) : 1
     }
@@ -237,7 +243,10 @@ public enum GPUStrokeTessellation {
         let style = sanitized(style)
         let options = sanitized(options, width: style.width)
         let caps = capTriangles(style)
-        let perPoint = options.isDashing ? piecesPerSegment(options) * (2 + 2 * caps) + joinTriangles(style) : 2 + joinTriangles(style)
+        // Four triangles a section, each side of the line two, and up to four sections a segment piece
+        // where its points face ways up to half a turn apart.
+        let sections = 4 * maximumTwistSections
+        let perPoint = options.isDashing ? piecesPerSegment(options) * (sections + 2 * caps) + joinTriangles(style) : sections + joinTriangles(style)
         let perStrip = (options.isDashing ? 0 : 2 * caps) + dotTriangles(style: style)
         return pointCount * perPoint + stripCount * perStrip
     }
@@ -275,6 +284,11 @@ public enum GPUStrokeTessellation {
         var dashOffset: Float
         var dotTriangles: UInt32
         var hasGPUCount: UInt32
+        var closesAll: UInt32
+        /// 0 faces every ribbon `up`; 1 faces each point its `.normal`; 2 its `.rotation` applied to `up`.
+        var orientation: UInt32
+        var orientationStride: UInt32
+        var orientationOffset: UInt32
         var up: simd_float4
     }
 
@@ -287,7 +301,12 @@ public enum GPUStrokeTessellation {
 
     /// Encodes the ribbons for `points` into `commandBuffer` and returns them, or nil when there is
     /// nothing to draw. Points' strips are kept; points without strips are one strip. Each point's
-    /// `.size`, when present, multiplies the width, and its `.color` colors it.
+    /// `.size`, when present, multiplies the width, and its `.color` colors it, blending along each
+    /// segment. Its `.normal`, or else its `.rotation` turning `style.up`, is the way its ribbon faces:
+    /// each segment twists from its first point's facing to its next's, so ribbons twist and flutter
+    /// with no gap where they turn, and joins and caps lie across their own point's facing. A segment
+    /// is two triangles, so a twist of more than a quarter turn between neighbors wants more points.
+    /// Without either, every ribbon faces `style.up`.
     public static func encode(points: Points, style requestedStyle: Stroke.Style, options requestedOptions: Options, pipelines: Pipelines,
                               commandBuffer: MTLCommandBuffer, allocator: GPUAllocator) throws -> Points?
     {
@@ -302,19 +321,32 @@ public enum GPUStrokeTessellation {
         if let color { try check(color.layout, minimumComponents: 4, key: .color) }
         let size = points.attribute(.size)
         if let size { try check(size.layout, minimumComponents: 1, key: .size) }
+        // The way each point's ribbon faces: its normal, or else its rotation turning `up`.
+        let normal = points.attribute(.normal)
+        if let normal { try check(normal.layout, minimumComponents: 3, key: .normal) }
+        let rotation = normal == nil ? points.attribute(.rotation) : nil
+        if let rotation { try check(rotation.layout, minimumComponents: 4, key: .rotation) }
+        let orientation = normal ?? rotation
 
         var strips: [Strip]
+        var gpuStrips: GPUPointStrips?
         switch points.topology {
             case let .strips(given):
                 strips = given.filter { !$0.range.isEmpty }.map {
                     Strip(start: UInt32($0.range.lowerBound), count: UInt32($0.range.count), closed: options.closesAll || $0.closed ? 1 : 0)
                 }
-            case .implicit, .indexed:
+            case .implicit:
                 strips = [Strip(start: 0, count: UInt32(pointCount), closed: options.closesAll ? 1 : 0)]
+            case let .gpuStrips(given):
+                gpuStrips = given
+                strips = []
+            case .indexed:
+                throw TessellationError.unsupportedTopology
         }
-        guard !strips.isEmpty else { return nil }
+        let stripCount = gpuStrips?.count ?? strips.count
+        guard stripCount > 0 else { return nil }
 
-        let capacityTriangles = maximumTriangles(pointCount: pointCount, stripCount: strips.count, style: style, options: options)
+        let capacityTriangles = maximumTriangles(pointCount: pointCount, stripCount: stripCount, style: style, options: options)
         let vertexCapacity = capacityTriangles * 3
         guard vertexCapacity <= maximumVertexCount(device: allocator.device) else { throw TessellationError.tooManyVertices(vertexCapacity) }
         let blockCount = (pointCount + scanBlockSize - 1) / scanBlockSize
@@ -331,7 +363,7 @@ public enum GPUStrokeTessellation {
         // This frame's working storage: distances and distinct neighbors per point, strip measures,
         // and the triangle counts and their offsets.
         let distances = try allocator.makeBuffer(length: pointCount * MemoryLayout<Float>.stride, memoryClass: .gpuOnly, label: "Stroke Distances")
-        let stripMeasures = try allocator.makeBuffer(length: strips.count * float2Stride, memoryClass: .gpuOnly, label: "Stroke Strip Measures")
+        let stripMeasures = try allocator.makeBuffer(length: stripCount * float2Stride, memoryClass: .gpuOnly, label: "Stroke Strip Measures")
         let total = try allocator.makeBuffer(length: MemoryLayout<Float>.stride, memoryClass: .gpuOnly, label: "Stroke Total Length")
         let counts = try allocator.makeBuffer(length: pointCount * uintStride, memoryClass: .gpuOnly, label: "Stroke Triangle Counts")
         let offsets = try allocator.makeBuffer(length: pointCount * uintStride, memoryClass: .gpuOnly, label: "Stroke Triangle Offsets")
@@ -346,7 +378,7 @@ public enum GPUStrokeTessellation {
 
         let bendAngle = options.bend * .pi / 2
         var uniforms = Uniforms(pointCount: UInt32(pointCount),
-                                stripCount: UInt32(strips.count),
+                                stripCount: UInt32(stripCount),
                                 capacityTriangles: UInt32(capacityTriangles),
                                 roundResolution: UInt32(roundResolution(style)),
                                 join: UInt32(style.join.rawValue),
@@ -377,6 +409,10 @@ public enum GPUStrokeTessellation {
                                 dashOffset: options.dashOffset,
                                 dotTriangles: UInt32(dotTriangles(style: style)),
                                 hasGPUCount: points.drawArguments == nil ? 0 : 1,
+                                closesAll: options.closesAll ? 1 : 0,
+                                orientation: normal != nil ? 1 : (rotation != nil ? 2 : 0),
+                                orientationStride: UInt32(orientation?.layout.byteStride ?? 0),
+                                orientationOffset: UInt32(orientation?.layout.byteOffset ?? 0),
                                 up: simd_make_float4(style.up, 0))
 
         guard let encoder = commandBuffer.makeComputeCommandEncoder() else { return nil }
@@ -386,7 +422,9 @@ public enum GPUStrokeTessellation {
         encoder.setBuffer(color?.buffer ?? position.buffer, offset: 0, index: 1)
         encoder.setBuffer(size?.buffer ?? position.buffer, offset: 0, index: 2)
         let stripLength = strips.count * MemoryLayout<Strip>.stride
-        if stripLength <= 4096 {
+        if let gpuStrips {
+            encoder.setBuffer(gpuStrips.records, offset: 0, index: 3)
+        } else if stripLength <= 4096 {
             encoder.setBytes(&strips, length: stripLength, index: 3)
         } else {
             let stripBuffer = try allocator.makeBuffer(length: stripLength, memoryClass: .cpuWrites, label: "Stroke Strips")
@@ -419,6 +457,7 @@ public enum GPUStrokeTessellation {
         } else {
             encoder.setBuffer(position.buffer, offset: 0, index: 22)
         }
+        encoder.setBuffer(orientation?.buffer ?? position.buffer, offset: 0, index: 23)
 
         // A serial encoder runs the passes in order, each seeing the last one's writes.
         func dispatch(_ pipeline: MTLComputePipelineState, threads: Int) {
@@ -466,7 +505,7 @@ public enum GPUStrokeTessellation {
         ], topology: .implicit, bounds: bounds, drawArguments: try PointsDrawArguments(buffer: drawArguments, offset: 0))
     }
 
-    private static func check(_ layout: AttributeLayout, minimumComponents: Int, key: PointAttribute) throws {
+    private static func check(_ layout: AttributeLayout, minimumComponents: Int, key: AttributeName) throws {
         guard layout.scalar == .float32, layout.components >= minimumComponents,
               layout.byteStride % 4 == 0, layout.byteOffset % 4 == 0
         else { throw TessellationError.unsupportedLayout(key) }
@@ -513,6 +552,10 @@ public enum GPUStrokeTessellation {
         float dashOffset;
         uint dotTriangles;
         uint hasGPUCount;
+        uint closesAll;
+        uint orientation;
+        uint orientationStride;
+        uint orientationOffset;
         float4 up;
     };
 
@@ -538,6 +581,11 @@ public enum GPUStrokeTessellation {
         float3 axis;
         float bendCosine;
         float bendSine;
+        // Along a twisting segment piece, each vertex's normal turns from `normalStart` at `center` to
+        // `normalEnd` `span` along `axis`; with no span, every normal is `up`.
+        float3 normalStart;
+        float3 normalEnd;
+        float span;
     };
 
     // One strip as the thread sees it: its measures and its trim, in distance along it.
@@ -550,6 +598,11 @@ public enum GPUStrokeTessellation {
         float total;
         float trimFrom;
         float trimTo;
+        // How far a cap reaches past each end of the strip, and past a trim or dash cut: half the
+        // width there, or nothing without caps. Texture stretches over the caps too, as Stroke
+        // Geometry's does, tip to tip.
+        float2 endReach;
+        float cutReach;
     };
 
     static float3 rawPosition(device const uchar *data, constant StrokeUniforms &u, uint index) {
@@ -561,6 +614,130 @@ public enum GPUStrokeTessellation {
         if (u.hasColors == 0) { return float4(1.0); }
         device const float *value = (device const float *)(data + u.colorOffset + index * u.colorStride);
         return float4(value[0], value[1], value[2], value[3]);
+    }
+
+    // The way point `index`'s ribbon faces: its normal, its rotation turning `up`, or `up`.
+    static float3 readUp(device const uchar *data, constant StrokeUniforms &u, uint index) {
+        const float3 fallback = normalize(u.up.xyz);
+        if (u.orientation == 0) { return fallback; }
+        device const float *value = (device const float *)(data + u.orientationOffset + index * u.orientationStride);
+        float3 up = float3(value[0], value[1], value[2]);
+        if (u.orientation == 2) {
+            const float4 raw = float4(value[0], value[1], value[2], value[3]);
+            if (length(raw) <= 1e-6) { return fallback; }
+            const float4 q = normalize(raw);
+            up = fallback + 2.0 * cross(q.xyz, cross(q.xyz, fallback) + q.w * fallback);
+        }
+        return length(up) > 1e-6 ? normalize(up) : fallback;
+    }
+
+    // Between two unit directions, or the first where they oppose.
+    static float3 segmentUp(float3 from, float3 to) {
+        const float3 sum = from + to;
+        return length(sum) > 1e-6 ? normalize(sum) : from;
+    }
+
+    // Across a twisting segment `fraction` of the way along, turning from `from` at its start to `to`
+    // at its end; exactly each at its end, so pieces meet the joins there.
+    // Turned rather than blended, so a twist of any angle up to half a turn is smooth: a blend of
+    // nearly opposite sides passes near zero and would snap. Its length blends, for shared ribs.
+    // `axis` (the segment's direction) is the way to turn where the sides are exactly opposite.
+    static float3 sideAlong(float3 from, float3 to, float fraction, float3 axis) {
+        if (fraction <= 0.0) { return from; }
+        if (fraction >= 1.0) { return to; }
+        const float fromLength = length(from);
+        const float toLength = length(to);
+        const float3 a = from / fromLength;
+        const float3 b = to / toLength;
+        const float angle = acos(clamp(dot(a, b), -1.0, 1.0)) * fraction;
+        float3 turnAxis = cross(a, b);
+        turnAxis = length(turnAxis) > 1e-6 ? normalize(turnAxis) : axis;
+        const float3 turned = a * cos(angle) + cross(turnAxis, a) * sin(angle) + turnAxis * dot(turnAxis, a) * (1.0 - cos(angle));
+        return turned * mix(fromLength, toLength, fraction);
+    }
+
+    // How many sections a segment twisting from `sideStart` to `sideEnd` is drawn in: one for each
+    // eighth of a turn, so none twists far enough to fold over, or to face away from the sections
+    // beside it. Sides turn by at most half a turn, so four is the most.
+    static uint twistSections(float3 sideStart, float3 sideEnd) {
+        const float angle = acos(clamp(dot(normalize(sideStart), normalize(sideEnd)), -1.0, 1.0));
+        return clamp(uint(ceil(angle / (M_PI_F * 0.25) - 1e-4)), 1u, 4u);
+    }
+
+    // Where a line bends gently, as along a sampled curve, both segments share one rib, as Stroke
+    // Geometry's do: along the bisector of their sides, long enough to keep each segment's width, so
+    // the strip and its texture run on through the point with no join. Zero where the bend is sharper
+    // (a turn over about 15°), where each segment keeps its own side and a join fills the turn.
+    static float3 sharedRib(float3 sideIn, float3 sideOut) {
+        if (!(length(sideOut - sideIn) < 0.26)) { return float3(0.0); }
+        const float3 bisector = normalize(sideIn + sideOut);
+        return bisector / dot(bisector, sideOut);
+    }
+
+    // `fraction` of the way from `a` to `b`: exactly each at its end, where `mix` can round off it, so
+    // a segment's end is bit for bit the next point and its edges meet the next piece's.
+    static float3 alongSegment(float3 a, float3 b, float fraction) {
+        return fraction <= 0.0 ? a : (fraction >= 1.0 ? b : mix(a, b, fraction));
+    }
+
+    static float alongSegment(float a, float b, float fraction) {
+        return fraction <= 0.0 ? a : (fraction >= 1.0 ? b : mix(a, b, fraction));
+    }
+
+    static float4 alongSegment(float4 a, float4 b, float fraction) {
+        return fraction <= 0.0 ? a : (fraction >= 1.0 ? b : mix(a, b, fraction));
+    }
+
+    // The ribbon's edge `halfWidth` along `side` from `center`. Every piece that shares an edge
+    // makes its vertices here, with one fused multiply-add, so they come out bit for bit the same
+    // and the triangles leave no crack between them, which a shadow map's coarse texels would find.
+    static float3 ribPoint(float3 center, float3 side, float halfWidth) {
+        return fma(side, float3(halfWidth), center);
+    }
+
+    // Across the ribbon at a segment running along `direction`, facing `up`. A segment running along
+    // `up` uses another axis, as Stroke Geometry's does, so it never comes out NaN.
+    static float3 sideVector(float3 direction, float3 up) {
+        float3 reference = up;
+        if (abs(dot(direction, up)) > 0.999) {
+            reference = abs(direction.x) < 0.9 ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0);
+        }
+        return normalize(cross(reference, direction));
+    }
+
+    // Whether point `index` of an open strip lies within its reach of either end, along the line:
+    // `reach` is half the width there, start and end. Such points, the jitter a cursor or pen makes
+    // starting and stopping, are folded into the end point, under its cap, so they can't turn the cap
+    // or the end's edge; the line runs straight from the end to the first point beyond them, as Stroke
+    // Geometry's does. The ends themselves, and points at one place with them, are never folded.
+    static bool foldedIntoEnd(uint index, thread const StrokeStripInfo &info, float2 reach, device const float *distances,
+                              device const uint *previousDistinct, device const uint *nextDistinct) {
+        if (info.closed || previousDistinct[index] == STROKE_NONE || nextDistinct[index] == STROKE_NONE) { return false; }
+        const float along = distances[index];
+        return along < reach.x || info.length - along < reach.y;
+    }
+
+    // The next point after `index` that isn't folded into an end, and the previous one.
+    static uint unfoldedNext(uint index, thread const StrokeStripInfo &info, float2 reach, device const float *distances,
+                             device const uint *previousDistinct, device const uint *nextDistinct) {
+        uint next = nextDistinct[index];
+        while (next != STROKE_NONE && foldedIntoEnd(next, info, reach, distances, previousDistinct, nextDistinct)) { next = nextDistinct[next]; }
+        return next;
+    }
+
+    static uint unfoldedPrevious(uint index, thread const StrokeStripInfo &info, float2 reach, device const float *distances,
+                                 device const uint *previousDistinct, device const uint *nextDistinct) {
+        uint previous = previousDistinct[index];
+        while (previous != STROKE_NONE && foldedIntoEnd(previous, info, reach, distances, previousDistinct, nextDistinct)) { previous = previousDistinct[previous]; }
+        return previous;
+    }
+
+    // The first of the points at one place with point `index`, which Stroke Geometry keeps when it
+    // drops repeats: its width, color and facing are the place's. A point with nothing before it
+    // in its strip, or a closed strip's first, which looks back past the end, is first at its place.
+    static uint firstAtPlace(uint index, uint stripStart, device const uint *previousDistinct) {
+        const uint previous = previousDistinct[index];
+        return previous != STROKE_NONE && previous < index ? previous + 1 : stripStart;
     }
 
     static float readHalfWidth(device const uchar *data, constant StrokeUniforms &u, uint index) {
@@ -588,6 +765,7 @@ public enum GPUStrokeTessellation {
             if (strips[middle].start <= id) { low = middle; } else { high = middle; }
         }
         strip = strips[low];
+        strip.closed = strip.closed != 0 || u.closesAll != 0;
         const uint end = min(strip.start + strip.count, active);
         strip.count = end > strip.start ? end - strip.start : 0;
         return id >= strip.start && id < strip.start + strip.count ? low : u.stripCount;
@@ -762,13 +940,19 @@ public enum GPUStrokeTessellation {
     }
 
     // Each strip's offset along all of them, and their total length; one thread.
-    kernel void offsetStrokeKernel(constant StrokeUniforms &u [[buffer(4)]],
+    kernel void offsetStrokeKernel(constant StrokeStrip *strips [[buffer(3)]],
+                                   constant StrokeUniforms &u [[buffer(4)]],
                                    device float2 *stripMeasures [[buffer(10)]],
                                    device float *total [[buffer(11)]],
+                                   device const uint *gpuCount [[buffer(22)]],
                                    uint id [[thread_position_in_grid]]) {
         if (id != 0) { return; }
         float walked = 0.0;
         for (uint stripIndex = 0; stripIndex < u.stripCount; stripIndex++) {
+            // Empty GPU-authored strips have no last point to write their measure.
+            if (strips[stripIndex].count == 0 || strips[stripIndex].start >= activePointCount(u, gpuCount)) {
+                stripMeasures[stripIndex].x = 0.0;
+            }
             stripMeasures[stripIndex].y = walked;
             walked += stripMeasures[stripIndex].x;
         }
@@ -777,12 +961,18 @@ public enum GPUStrokeTessellation {
 
     // Facing `up` at the line, tilting toward the edge by the bend there, so a flat ribbon lights like a tube.
     static float3 strokeNormal(thread const StrokeOutput &out, float3 point) {
-        if (out.bendSine == 0.0) { return out.up; }
+        float3 facing = out.up;
+        if (out.span > 0.0) {
+            const float along = clamp(dot(point - out.center, out.axis) / out.span, 0.0, 1.0);
+            const float3 turned = mix(out.normalStart, out.normalEnd, along);
+            facing = length(turned) > 1e-6 ? normalize(turned) : out.up;
+        }
+        if (out.bendSine == 0.0) { return facing; }
         float3 radial = point - out.center;
         radial -= dot(radial, out.axis) * out.axis;
-        radial -= dot(radial, out.up) * out.up;
+        radial -= dot(radial, facing) * facing;
         const float len = length(radial);
-        return len > 1e-6 ? normalize(out.up * out.bendCosine + radial / len * out.bendSine) : out.up;
+        return len > 1e-6 ? normalize(facing * out.bendCosine + radial / len * out.bendSine) : facing;
     }
 
     // Writes triangle `index`, wound counterclockwise seen from `up`.
@@ -830,20 +1020,44 @@ public enum GPUStrokeTessellation {
         return u.dashing == 0 || dashPosition(u, x) < u.dashLength;
     }
 
-    // The piece of line around `x` that texture stretches over: its dash, or the trimmed strip.
+    // The piece of line around `x` that texture stretches over: its dash, or the trimmed strip,
+    // with the caps at its ends.
     static float2 pieceAround(constant StrokeUniforms &u, thread const StrokeStripInfo &info, float x) {
         float2 piece = float2(max(info.trimFrom, 0.0), min(info.trimTo, info.length));
+        float2 reach = float2(info.trimFrom > 0.0 ? info.cutReach : info.endReach.x,
+                              info.trimTo < info.length ? info.cutReach : info.endReach.y);
         if (u.dashing != 0) {
             const float dashStart = x - dashPosition(u, x);
-            piece = float2(max(piece.x, dashStart), min(piece.y, dashStart + u.dashLength));
+            if (dashStart > piece.x) { piece.x = dashStart; reach.x = info.cutReach; }
+            if (dashStart + u.dashLength < piece.y) { piece.y = dashStart + u.dashLength; reach.y = info.cutReach; }
         }
-        return piece;
+        return float2(piece.x - reach.x, piece.y + reach.y);
     }
 
+    // The stretch of line the texture runs across, caps included, as Stroke Geometry's does: the
+    // piece around a point (`piece`, from `pieceAround`) when stretching, or the whole strip from cap
+    // tip to cap tip when revealing, so cuts uncover a texture that stays put.
+    static float2 textureSpan(constant StrokeUniforms &u, thread const StrokeStripInfo &info, float2 piece) {
+        return u.textureReveal != 0 ? float2(-info.endReach.x, info.length + info.endReach.y) : piece;
+    }
+
+    // Texture u at `x` along the strip: 0 to 1 across its span, or, along the whole path, across the
+    // strip's share of it by length.
     static float textureU(constant StrokeUniforms &u, thread const StrokeStripInfo &info, float x, float2 piece) {
-        if (u.textureWholePath != 0) { return info.total > 0.0 ? (info.offset + x) / info.total : 0.0; }
-        if (u.textureReveal != 0) { return info.length > 0.0 ? x / info.length : 0.0; }
-        return piece.y > piece.x ? (x - piece.x) / (piece.y - piece.x) : 0.0;
+        const float2 span = textureSpan(u, info, piece);
+        const float along = span.y > span.x ? (x - span.x) / (span.y - span.x) : 0.0;
+        if (u.textureWholePath == 0) { return along; }
+        if (!(info.total > 0.0)) { return 0.0; }
+        return mix(info.offset / info.total, (info.offset + info.length) / info.total, along);
+    }
+
+    // How much texture u changes for each unit of distance along the line, so a cap's vertices
+    // take their own u across it instead of all repeating its base's.
+    static float textureStep(constant StrokeUniforms &u, thread const StrokeStripInfo &info, float2 piece) {
+        const float2 span = textureSpan(u, info, piece);
+        float step = span.y > span.x ? 1.0 / (span.y - span.x) : 0.0;
+        if (u.textureWholePath != 0) { step *= info.total > 0.0 ? info.length / info.total : 0.0; }
+        return step;
     }
 
     // The point at `index`, raised along `up` by how far along every strip it is, so a later part
@@ -858,25 +1072,38 @@ public enum GPUStrokeTessellation {
         return position;
     }
 
-    // A cap at `center`, reaching along `outward`.
+    // A cap at `center`, reaching along `outward`. Texture u runs on from `capU` at its base by
+    // `uOutward` a unit of distance outward, kept within 0 to 1, as Stroke Geometry's caps do.
     static void emitCap(thread const StrokeOutput &out, constant StrokeUniforms &u, uint first, thread uint &written,
-                        float3 center, float3 left, float3 outward, float halfWidth, float4 color, float capU) {
+                        float3 center, float3 left, float3 outward, float halfWidth, float4 color, float capU, float uOutward) {
         if (u.cap == 1) {
+            // Split at the line, as the segment it ends is, so the line's point is a vertex of both.
             const float3 reach = outward * halfWidth;
-            const float3 a = center + left * halfWidth;
-            const float3 b = center - left * halfWidth;
-            emitTriangle(out, first + written, a, b, b + reach, float2(capU, 1.0), float2(capU, 0.0), float2(capU, 0.0), color, color, color);
+            const float3 a = ribPoint(center, left, halfWidth);
+            const float3 b = ribPoint(center, -left, halfWidth);
+            const float3 tip = center + reach;
+            const float tipU = saturate(capU + uOutward * halfWidth);
+            emitTriangle(out, first + written, a, center, tip, float2(capU, 1.0), float2(capU, 0.5), float2(tipU, 0.5), color, color, color);
             written += 1;
-            emitTriangle(out, first + written, a, b + reach, a + reach, float2(capU, 1.0), float2(capU, 0.0), float2(capU, 1.0), color, color, color);
+            emitTriangle(out, first + written, a, tip, a + reach, float2(capU, 1.0), float2(tipU, 0.5), float2(tipU, 1.0), color, color, color);
+            written += 1;
+            emitTriangle(out, first + written, center, b, b + reach, float2(capU, 0.5), float2(capU, 0.0), float2(tipU, 0.0), color, color, color);
+            written += 1;
+            emitTriangle(out, first + written, center, b + reach, tip, float2(capU, 0.5), float2(tipU, 0.0), float2(tipU, 0.5), color, color, color);
             written += 1;
         } else if (u.cap == 2) {
             for (uint step = 0; step < u.roundResolution; step++) {
                 const float a0 = M_PI_F * float(step) / float(u.roundResolution);
                 const float a1 = M_PI_F * float(step + 1) / float(u.roundResolution);
-                const float3 a = (left * cos(a0) + outward * sin(a0)) * halfWidth;
-                const float3 b = (left * cos(a1) + outward * sin(a1)) * halfWidth;
-                emitTriangle(out, first + written, center, center + a, center + b, float2(capU, 0.5),
-                             float2(capU, 0.5 + 0.5 * cos(a0)), float2(capU, 0.5 + 0.5 * cos(a1)), color, color, color);
+                // The arc starts and ends on the segment's own edge points, not near them.
+                const float3 a = step == 0 ? ribPoint(center, left, halfWidth)
+                                           : center + (left * cos(a0) + outward * sin(a0)) * halfWidth;
+                const float3 b = step + 1 == u.roundResolution ? ribPoint(center, -left, halfWidth)
+                                                               : center + (left * cos(a1) + outward * sin(a1)) * halfWidth;
+                const float rimU0 = saturate(capU + uOutward * sin(a0) * halfWidth);
+                const float rimU1 = saturate(capU + uOutward * sin(a1) * halfWidth);
+                emitTriangle(out, first + written, center, a, b, float2(capU, 0.5),
+                             float2(rimU0, 0.5 + 0.5 * cos(a0)), float2(rimU1, 0.5 + 0.5 * cos(a1)), color, color, color);
                 written += 1;
             }
         }
@@ -886,11 +1113,12 @@ public enum GPUStrokeTessellation {
     // Counting and emitting run this same function, so their numbers always agree.
     static uint strokePoint(uint id, uint first, thread StrokeOutput &out, constant StrokeUniforms &u,
                             device const uchar *positionData, device const uchar *colorData, device const uchar *sizeData,
-                            constant StrokeStrip *strips, device const float *distances, device const float2 *stripMeasures,
+                            device const uchar *orientationData, constant StrokeStrip *strips, device const float *distances, device const float2 *stripMeasures,
                             device const float *total, device const uint *previousDistinct, device const uint *nextDistinct,
                             uint active) {
         uint written = 0;
-        const float3 up = out.up;
+        // Layering lifts along the style's up; each part of the ribbon faces its own.
+        const float3 up = normalize(u.up.xyz);
 
         StrokeStrip strip;
         const uint stripIndex = stripOf(id, strips, u, active, strip);
@@ -912,21 +1140,42 @@ public enum GPUStrokeTessellation {
         }
         // A trimmed or dashed loop is open where it was cut.
         const bool seamOpens = info.trimFrom > 0.0 || info.trimTo < info.length || u.dashing != 0;
+        // A strip's own ends reach as far as its end points are wide; a cut, or a loop's opened
+        // seam, as far as the style is, its width there being unknown to every other point.
+        info.cutReach = u.cap != 0 ? 0.5 * u.width : 0.0;
+        info.endReach = info.closed ? float2(seamOpens ? info.cutReach : 0.0)
+            : (u.cap != 0 ? float2(readHalfWidth(sizeData, u, strip.start),
+                                   readHalfWidth(sizeData, u, firstAtPlace(strip.start + strip.count - 1, strip.start, previousDistinct)))
+                          : float2(0.0));
 
-        const uint previousIndex = previousDistinct[id];
-        const uint nextIndex = nextDistinct[id];
+        const uint rawPrevious = previousDistinct[id];
+        const uint rawNext = nextDistinct[id];
+        const uint last = strip.start + strip.count - 1;
+        const float2 endWidths = float2(readHalfWidth(sizeData, u, strip.start),
+                                        readHalfWidth(sizeData, u, firstAtPlace(last, strip.start, previousDistinct)));
+        // A point folded into an end draws nothing; its neighbours look past it.
+        if (foldedIntoEnd(id, info, endWidths, distances, previousDistinct, nextDistinct)) { return written; }
+        const uint previousIndex = rawPrevious == STROKE_NONE ? STROKE_NONE
+            : unfoldedPrevious(id, info, endWidths, distances, previousDistinct, nextDistinct);
+        const uint nextIndex = rawNext == STROKE_NONE ? STROKE_NONE
+            : unfoldedNext(id, info, endWidths, distances, previousDistinct, nextDistinct);
         const float3 p = layeredPosition(positionData, u, distances, info, up, id);
         out.center = p;
         out.axis = float3(0.0);
-        const float halfWidth = readHalfWidth(sizeData, u, id);
-        const float4 color = readColor(colorData, u, id);
+        // Of points at one place the last draws, with the first's values, as Stroke Geometry keeps
+        // it; the segment arriving here ends with them too, as it ends on the first.
+        const uint here = firstAtPlace(id, strip.start, previousDistinct);
+        const float halfWidth = readHalfWidth(sizeData, u, here);
+        const float4 color = readColor(colorData, u, here);
+        const float3 upHere = readUp(orientationData, u, here);
 
         // A strip whose points are all at one place is a dot when caps are round, drawn by its first point.
         if (previousIndex == STROKE_NONE && nextIndex == STROKE_NONE) {
             if (id == strip.start && u.cap == 2 && isVisible(u, info, 0.0)) {
-                const float3 seed = abs(up.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
-                const float3 across = normalize(cross(up, seed));
-                const float3 along = cross(up, across);
+                out.up = upHere;
+                const float3 seed = abs(upHere.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
+                const float3 across = normalize(cross(upHere, seed));
+                const float3 along = cross(upHere, across);
                 for (uint slice = 0; slice < u.dotTriangles; slice++) {
                     const float a0 = 2.0 * M_PI_F * float(slice) / float(u.dotTriangles);
                     const float a1 = 2.0 * M_PI_F * float(slice + 1) / float(u.dotTriangles);
@@ -935,7 +1184,8 @@ public enum GPUStrokeTessellation {
                     emitTriangle(out, first + written, p,
                                  p + (across * r0.x + along * r0.y) * halfWidth,
                                  p + (across * r1.x + along * r1.y) * halfWidth,
-                                 float2(0.5), 0.5 + 0.5 * r0, 0.5 + 0.5 * r1, color, color, color);
+                                 // As Stroke Geometry's dot: u along, v across, so the texture isn't turned.
+                                 float2(0.5), 0.5 + 0.5 * r0.yx, 0.5 + 0.5 * r1.yx, color, color, color);
                     written += 1;
                 }
             }
@@ -943,17 +1193,37 @@ public enum GPUStrokeTessellation {
         }
 
         // Of points at one place, the last draws the segment on and the join; the rest draw nothing.
-        const uint last = strip.start + strip.count - 1;
         const bool wraps = info.closed && id == last && nextIndex == strip.start;
-        if (nextIndex == STROKE_NONE || (nextIndex != id + 1 && !wraps)) { return written; }
+        if (nextIndex == STROKE_NONE || (rawNext != id + 1 && !wraps)) { return written; }
 
         const bool hasPrevious = previousIndex != STROKE_NONE;
         const float3 next = layeredPosition(positionData, u, distances, info, up, nextIndex);
         const float3 previous = hasPrevious ? layeredPosition(positionData, u, distances, info, up, previousIndex) : p;
         const float3 directionOut = normalize(next - p);
         const float3 directionIn = hasPrevious ? normalize(p - previous) : directionOut;
-        const float3 leftOut = normalize(cross(up, directionOut));
-        const float3 leftIn = normalize(cross(up, directionIn));
+        // Each point faces its own up, so a segment twists from its first point's facing to its next's,
+        // and both segments meeting at a point lie across the same up there: a twist alone leaves no
+        // gap, and the join at a turn lies flat across that up.
+        const float3 leftOut = sideVector(directionOut, upHere);
+        const float3 leftOutEnd = sideVector(directionOut, readUp(orientationData, u, nextIndex));
+        const float3 leftIn = sideVector(directionIn, upHere);
+        // Gentle bends share a rib at each end of the segment, here and at the next point, computed
+        // from the same values the next point's own thread uses, so both make it bit for bit alike.
+        // Only where nothing cuts the strip: a trim or dash end is a cap, square to its segment.
+        const bool uncut = info.trimFrom <= 0.0 && info.trimTo >= info.length && u.dashing == 0;
+        const float3 ribHere = uncut && hasPrevious ? sharedRib(leftIn, leftOut) : float3(0.0);
+        float3 ribNext = float3(0.0);
+        const uint afterNext = unfoldedNext(nextIndex, info, endWidths, distances, previousDistinct, nextDistinct);
+        if (uncut && afterNext != STROKE_NONE) {
+            const float3 directionAfter = normalize(layeredPosition(positionData, u, distances, info, up, afterNext) - next);
+            ribNext = sharedRib(leftOutEnd, sideVector(directionAfter, readUp(orientationData, u, nextIndex)));
+        }
+        const bool sharesRibHere = any(ribHere != float3(0.0));
+        const float3 sideStart = sharesRibHere ? ribHere : leftOut;
+        const float3 sideEnd = any(ribNext != float3(0.0)) ? ribNext : leftOutEnd;
+        const float3 normalOut = cross(directionOut, leftOut);
+        const float3 normalIn = cross(directionIn, leftIn);
+        const float3 hubNormal = segmentUp(normalIn, normalOut);
 
         const float epsilon = 1e-5 * max(info.length, 1.0);
         const float segmentStart = distances[id];
@@ -967,7 +1237,7 @@ public enum GPUStrokeTessellation {
         const bool seamAtStart = info.closed && segmentStart <= epsilon;
         const bool seamAtEnd = info.closed && segmentEnd >= info.length - epsilon;
         const bool runsOnBefore = hasPrevious && (seamAtStart ? !seamOpens : isVisible(u, info, segmentStart - epsilon));
-        const bool runsOnAfter = nextDistinct[nextIndex] != STROKE_NONE
+        const bool runsOnAfter = unfoldedNext(nextIndex, info, endWidths, distances, previousDistinct, nextDistinct) != STROKE_NONE
             && (seamAtEnd ? !seamOpens : isVisible(u, info, segmentEnd + epsilon));
 
         // The visible pieces of the segment, each capped where it was cut. Each piece follows at most
@@ -996,48 +1266,101 @@ public enum GPUStrokeTessellation {
 
             const float f0 = (cursor - segmentStart) / segmentLength;
             const float f1 = (pieceEnd - segmentStart) / segmentLength;
-            const float3 c0 = mix(p, next, f0);
-            const float3 c1 = mix(p, next, f1);
-            const float h0 = mix(halfWidth, nextHalfWidth, f0);
-            const float h1 = mix(halfWidth, nextHalfWidth, f1);
-            const float4 k0 = mix(color, nextColor, f0);
-            const float4 k1 = mix(color, nextColor, f1);
+            const float3 c0 = alongSegment(p, next, f0);
+            const float3 c1 = alongSegment(p, next, f1);
+            const float h0 = alongSegment(halfWidth, nextHalfWidth, f0);
+            const float h1 = alongSegment(halfWidth, nextHalfWidth, f1);
+            const float4 k0 = alongSegment(color, nextColor, f0);
+            const float4 k1 = alongSegment(color, nextColor, f1);
             const float2 piece = pieceAround(u, info, cursor);
             const float u0 = textureU(u, info, cursor, piece);
             const float u1 = textureU(u, info, pieceEnd, piece);
+            const float3 l0 = sideAlong(sideStart, sideEnd, f0, directionOut);
+            const float3 l1 = sideAlong(sideStart, sideEnd, f1, directionOut);
+            const float3 n0 = cross(directionOut, l0);
+            const float3 n1 = cross(directionOut, l1);
 
-            out.center = c0;
-            out.axis = directionOut;
-            emitTriangle(out, first + written, c0 + leftOut * h0, c0 - leftOut * h0, c1 - leftOut * h1,
-                         float2(u0, 1.0), float2(u0, 0.0), float2(u1, 0.0), k0, k0, k1);
-            written += 1;
-            emitTriangle(out, first + written, c0 + leftOut * h0, c1 - leftOut * h1, c1 + leftOut * h1,
-                         float2(u0, 1.0), float2(u1, 0.0), float2(u1, 1.0), k0, k1, k1);
-            written += 1;
+            // In sections, each twisting at most an eighth of a turn and wound by its own facing, so
+            // a twist of any angle stays one continuous ribbon: a single section twisting further
+            // folds over, and its triangles would face different ways. Each section's ends are
+            // computed alike by the sections either side, so they share their vertices exactly.
+            const uint sections = twistSections(sideStart, sideEnd);
+            for (uint section = 0; section < sections; section++) {
+                const float t0 = float(section) / float(sections);
+                const float t1 = float(section + 1) / float(sections);
+                const float fa = section == 0 ? f0 : mix(f0, f1, t0);
+                const float fb = section + 1 == sections ? f1 : mix(f0, f1, t1);
+                const float3 ca = section == 0 ? c0 : alongSegment(p, next, fa);
+                const float3 cb = section + 1 == sections ? c1 : alongSegment(p, next, fb);
+                const float ha = section == 0 ? h0 : alongSegment(halfWidth, nextHalfWidth, fa);
+                const float hb = section + 1 == sections ? h1 : alongSegment(halfWidth, nextHalfWidth, fb);
+                const float4 ka = section == 0 ? k0 : alongSegment(color, nextColor, fa);
+                const float4 kb = section + 1 == sections ? k1 : alongSegment(color, nextColor, fb);
+                const float ua = section == 0 ? u0 : mix(u0, u1, t0);
+                const float ub = section + 1 == sections ? u1 : mix(u0, u1, t1);
+                const float3 la = section == 0 ? l0 : sideAlong(sideStart, sideEnd, fa, directionOut);
+                const float3 lb = section + 1 == sections ? l1 : sideAlong(sideStart, sideEnd, fb, directionOut);
+                const float3 na = cross(directionOut, la);
+                const float3 nb = cross(directionOut, lb);
 
+                // Each vertex's normal turns with the twist.
+                out.up = segmentUp(normalize(na), normalize(nb));
+                out.center = ca;
+                out.axis = directionOut;
+                out.normalStart = na;
+                out.normalEnd = nb;
+                out.span = distance(ca, cb);
+                const float3 leftA = ribPoint(ca, la, ha);
+                const float3 rightA = ribPoint(ca, -la, ha);
+                const float3 leftB = ribPoint(cb, lb, hb);
+                const float3 rightB = ribPoint(cb, -lb, hb);
+                // Split at the line itself, as Stroke Geometry's are: the joins and caps fan from the
+                // point, so it must be a vertex of the segment too. A point in the middle of another
+                // triangle's edge (a T-junction) is outside the rasterizer's no-gaps rule, and lets
+                // single texels of a shadow map through.
+                const float2 middleA = float2(ua, 0.5);
+                const float2 middleB = float2(ub, 0.5);
+                emitTriangle(out, first + written, leftA, ca, cb, float2(ua, 1.0), middleA, middleB, ka, ka, kb);
+                written += 1;
+                emitTriangle(out, first + written, leftA, cb, leftB, float2(ua, 1.0), middleB, float2(ub, 1.0), ka, kb, kb);
+                written += 1;
+                emitTriangle(out, first + written, ca, rightA, rightB, middleA, float2(ua, 0.0), float2(ub, 0.0), ka, ka, kb);
+                written += 1;
+                emitTriangle(out, first + written, ca, rightB, cb, middleA, float2(ub, 0.0), middleB, ka, kb, kb);
+                written += 1;
+            }
+
+            // Each cap faces the way the ribbon does where it was cut.
             out.axis = float3(0.0);
+            out.span = 0.0;
             if (cursor > segmentStart + epsilon || !runsOnBefore) {
+                out.up = n0;
                 out.center = c0;
-                emitCap(out, u, first, written, c0, leftOut, -directionOut, h0, k0, u0);
+                emitCap(out, u, first, written, c0, l0, -directionOut, h0, k0, u0, -textureStep(u, info, piece));
             }
             if (pieceEnd < segmentEnd - epsilon || !runsOnAfter) {
+                out.up = n1;
                 out.center = c1;
-                emitCap(out, u, first, written, c1, leftOut, directionOut, h1, k1, u1);
+                emitCap(out, u, first, written, c1, l1, directionOut, h1, k1, u1, textureStep(u, info, piece));
             }
             pieces += 1;
             cursor = pieceEnd;
         }
 
         // The join fills the outer side of the turn where the line runs through this point.
+        out.up = hubNormal;
         out.center = p;
         out.axis = float3(0.0);
         const bool runsThrough = seamAtStart ? !seamOpens : (isVisible(u, info, segmentStart - epsilon) && isVisible(u, info, segmentStart + epsilon));
-        if (hasPrevious && runsThrough) {
-            const float turn = dot(cross(directionIn, directionOut), up);
+        if (hasPrevious && runsThrough && !sharesRibHere) {
+            const float turn = dot(cross(directionIn, directionOut), hubNormal);
             if (abs(turn) > 1e-5 || dot(directionIn, directionOut) < 0.0) {
                 const float side = turn > 0.0 ? -1.0 : 1.0;
                 const float3 offsetIn = leftIn * side * halfWidth;
                 const float3 offsetOut = leftOut * side * halfWidth;
+                // The two segments' own edge points here, made as they make them.
+                const float3 edgeIn = ribPoint(p, leftIn * side, halfWidth);
+                const float3 edgeOut = ribPoint(p, leftOut * side, halfWidth);
                 const float uHere = textureU(u, info, segmentStart, pieceAround(u, info, segmentStart));
                 const float2 center = float2(uHere, 0.5);
                 const float2 outer = float2(uHere, side > 0.0 ? 1.0 : 0.0);
@@ -1048,30 +1371,34 @@ public enum GPUStrokeTessellation {
                     const float miterLength = cosine > 1e-4 ? halfWidth / cosine : INFINITY;
                     if (miterLength <= halfWidth * u.miterLimit) {
                         const float3 tip = p + normalize(bisector) * miterLength;
-                        emitTriangle(out, first + written, p, p + offsetIn, tip, center, outer, outer, color, color, color);
+                        emitTriangle(out, first + written, p, edgeIn, tip, center, outer, outer, color, color, color);
                         written += 1;
-                        emitTriangle(out, first + written, p, tip, p + offsetOut, center, outer, outer, color, color, color);
+                        emitTriangle(out, first + written, p, tip, edgeOut, center, outer, outer, color, color, color);
                         written += 1;
                     } else {
                         bevel = true;
                     }
                 }
                 if (bevel) {
-                    emitTriangle(out, first + written, p, p + offsetIn, p + offsetOut, center, outer, outer, color, color, color);
+                    emitTriangle(out, first + written, p, edgeIn, edgeOut, center, outer, outer, color, color, color);
                     written += 1;
                 } else if (u.join == 2) {
-                    // Turn around `up` from the incoming offset to the outgoing one. An exact reversal
-                    // has no shorter way round, so it bulges forward, the way the line was going.
+                    // Turn from the incoming offset to the outgoing one, around the axis that carries
+                    // one onto the other, so the arc ends on the outgoing edge. An exact reversal has
+                    // no shorter way round, so it bulges forward, the way the line was going.
                     const float3 from = normalize(offsetIn);
                     const float3 to = normalize(offsetOut);
                     const float angle = acos(clamp(dot(from, to), -1.0, 1.0));
-                    float turning = dot(cross(from, to), up);
-                    if (abs(turning) < 1e-5) { turning = dot(cross(from, directionIn), up); }
-                    const float signedAngle = turning >= 0.0 ? angle : -angle;
+                    float3 turnAxis = cross(from, to);
+                    if (length(turnAxis) < 1e-5) { turnAxis = cross(from, directionIn); }
+                    turnAxis = length(turnAxis) > 1e-6 ? normalize(turnAxis) : hubNormal;
                     for (uint slice = 0; slice < u.roundResolution; slice++) {
-                        const float3 a = rotateAround(offsetIn, up, signedAngle * float(slice) / float(u.roundResolution));
-                        const float3 b = rotateAround(offsetIn, up, signedAngle * float(slice + 1) / float(u.roundResolution));
-                        emitTriangle(out, first + written, p, p + a, p + b, center, outer, outer, color, color, color);
+                        // The arc starts and ends on the segments' own edge points, not near them.
+                        const float3 a = slice == 0 ? edgeIn
+                            : p + rotateAround(offsetIn, turnAxis, angle * float(slice) / float(u.roundResolution));
+                        const float3 b = slice + 1 == u.roundResolution ? edgeOut
+                            : p + rotateAround(offsetIn, turnAxis, angle * float(slice + 1) / float(u.roundResolution));
+                        emitTriangle(out, first + written, p, a, b, center, outer, outer, color, color, color);
                         written += 1;
                     }
                 }
@@ -1092,11 +1419,12 @@ public enum GPUStrokeTessellation {
                                   device const uint *previousDistinct [[buffer(16)]],
                                   device const uint *nextDistinct [[buffer(17)]],
                                   device const uint *gpuCount [[buffer(22)]],
+                                  device const uchar *orientationData [[buffer(23)]],
                                   uint id [[thread_position_in_grid]]) {
         if (id >= u.pointCount) { return; }
         StrokeOutput out = { nullptr, nullptr, nullptr, nullptr, true, 0, normalize(u.up.xyz),
-                             float3(0.0), float3(0.0), u.bendCosine, u.bendSine };
-        counts[id] = strokePoint(id, 0, out, u, positionData, colorData, sizeData, strips, distances, stripMeasures, total,
+                             float3(0.0), float3(0.0), u.bendCosine, u.bendSine, float3(0.0), float3(0.0), 0.0 };
+        counts[id] = strokePoint(id, 0, out, u, positionData, colorData, sizeData, orientationData, strips, distances, stripMeasures, total,
                                  previousDistinct, nextDistinct, activePointCount(u, gpuCount));
     }
 
@@ -1155,12 +1483,13 @@ public enum GPUStrokeTessellation {
                                  device const uint *previousDistinct [[buffer(16)]],
                                  device const uint *nextDistinct [[buffer(17)]],
                                  device const uint *gpuCount [[buffer(22)]],
+                                 device const uchar *orientationData [[buffer(23)]],
                                  uint id [[thread_position_in_grid]]) {
         if (id >= u.pointCount) { return; }
         StrokeOutput out = { outPositions, outNormals, outTexcoords, outColors, false, u.capacityTriangles, normalize(u.up.xyz),
-                             float3(0.0), float3(0.0), u.bendCosine, u.bendSine };
+                             float3(0.0), float3(0.0), u.bendCosine, u.bendSine, float3(0.0), float3(0.0), 0.0 };
         const uint first = blockSums[id / STROKE_SCAN_BLOCK] + offsets[id];
-        strokePoint(id, first, out, u, positionData, colorData, sizeData, strips, distances, stripMeasures, total,
+        strokePoint(id, first, out, u, positionData, colorData, sizeData, orientationData, strips, distances, stripMeasures, total,
                     previousDistinct, nextDistinct, activePointCount(u, gpuCount));
     }
     """

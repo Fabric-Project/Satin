@@ -44,14 +44,14 @@ final class AttributeRefactorTests: XCTestCase {
         )
         let normal = Float3BufferAttribute(defaultValue: .zero, data: [[0, 0, 1], [0, 0, 1]])
 
-        geometry.addAttribute(position, for: .Position)
-        geometry.addAttribute(texcoord, for: .Texcoord)
-        geometry.addAttribute(normal, for: .Normal)
+        geometry.addAttribute(position, named: .position)
+        geometry.addAttribute(texcoord, named: .texcoord)
+        geometry.addAttribute(normal, named: .normal)
         geometry.update()
 
-        XCTAssertTrue(geometry.getAttribute(.Position) === position)
-        XCTAssertTrue(geometry.getAttribute(.Texcoord) === texcoord)
-        XCTAssertTrue(geometry.getAttribute(.Normal) === normal)
+        XCTAssertTrue(geometry.getAttribute(named: .position) === position)
+        XCTAssertTrue(geometry.getAttribute(named: .texcoord) === texcoord)
+        XCTAssertTrue(geometry.getAttribute(named: .normal) === normal)
         XCTAssertEqual(geometry.vertexCount, 2)
         XCTAssertEqual(geometry.vertexBuffers.count, 2)
 
@@ -63,8 +63,8 @@ final class AttributeRefactorTests: XCTestCase {
         XCTAssertEqual(descriptor.attributes[VertexAttributeIndex.Normal.rawValue].bufferIndex, VertexAttributeIndex.Normal.bufferIndex.rawValue)
         XCTAssertEqual(descriptor.layouts[VertexBufferIndex.Vertices.rawValue].stride, MemoryLayout<InterleavedVertex>.stride)
 
-        geometry.removeAttribute(.Texcoord)
-        XCTAssertNil(geometry.getAttribute(.Texcoord))
+        geometry.removeAttribute(named: .texcoord)
+        XCTAssertNil(geometry.getAttribute(named: .texcoord))
     }
 
     func testAnyBufferAttributeRoundTripsConcreteSubclass() throws {

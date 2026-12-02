@@ -3,7 +3,7 @@ import Satin
 import simd
 import XCTest
 
-/// `Points`: named attributes resolved to slots once, topologies turned into indices once, and a
+/// `Points`: named attributes given slots by `AttributeBindings`, topologies turned into indices once, and a
 /// geometry that binds whichever points it is given, unbinding what the previous ones had.
 final class PointsTests: XCTestCase {
     func testStandardAttributesTakeTheirSlotsAndCustomOnesTakeCustomSlotsInOrder() throws {
@@ -18,7 +18,7 @@ final class PointsTests: XCTestCase {
         ], topology: .implicit, bounds: .unknown)
 
         XCTAssertEqual(points.attributes.map { $0.key }, [.position, .custom("heat"), .color, .custom("age"), .size])
-        XCTAssertEqual(points.slots.map { $0.index }, [.Position, .Custom0, .Color, .Custom1, .PointSize])
+        XCTAssertEqual(AttributeBindings.bindings(for: points).map(\.index), [.Position, .Custom0, .Color, .Custom1, .PointSize])
         XCTAssertTrue(points.attribute(.position) === position)
         XCTAssertNil(points.attribute(.normal))
     }
@@ -36,9 +36,9 @@ final class PointsTests: XCTestCase {
         XCTAssertThrowsError(try Points(attributes: [(.position, position), (.color, try floats4(count: 2, context))], topology: .implicit, bounds: .unknown)) {
             XCTAssertEqual($0 as? PointsError, .attributeTooShort(.color))
         }
-        let tooMany = try (0 ... PointAttribute.customIndices.count).map { (PointAttribute.custom("c\($0)"), try floats1(count: 3, context)) }
+        let tooMany = try (0 ... AttributeName.customIndices.count).map { (AttributeName.custom("c\($0)"), try floats1(count: 3, context)) }
         XCTAssertThrowsError(try Points(attributes: [(.position, position)] + tooMany, topology: .implicit, bounds: .unknown)) {
-            XCTAssertEqual($0 as? PointsError, .tooManyCustomAttributes(limit: PointAttribute.customIndices.count))
+            XCTAssertEqual($0 as? PointsError, .tooManyCustomAttributes(limit: AttributeName.customIndices.count))
         }
         XCTAssertThrowsError(try Points(attributes: [(.position, position)], topology: .indexed([0, 3]), bounds: .unknown)) {
             XCTAssertEqual($0 as? PointsError, .topologyOutOfRange)
@@ -99,14 +99,14 @@ final class PointsTests: XCTestCase {
                                  topology: .implicit, bounds: .unknown)
         let geometry = Geometry(context: context, points: colored, primitiveType: .point)
         geometry.update()
-        XCTAssertTrue(geometry.hasAttribute(.Color))
-        XCTAssertTrue(geometry.hasAttribute(.PointSize))
+        XCTAssertTrue(geometry.hasAttribute(named: .color))
+        XCTAssertTrue(geometry.hasAttribute(named: .size))
         XCTAssertEqual(geometry.vertexDescriptor.attributes[VertexAttributeIndex.PointSize.rawValue].format, .float)
 
         geometry.setPoints(try Points(positions: [[0, 0, 0], [1, 1, 1]], allocator: context.gpuAllocator))
         geometry.update()
-        XCTAssertFalse(geometry.hasAttribute(.Color))
-        XCTAssertFalse(geometry.hasAttribute(.PointSize))
+        XCTAssertFalse(geometry.hasAttribute(named: .color))
+        XCTAssertFalse(geometry.hasAttribute(named: .size))
         XCTAssertNil(geometry.vertexBuffers[VertexAttributeIndex.Color.bufferIndex])
         XCTAssertEqual(geometry.vertexDescriptor.attributes[VertexAttributeIndex.Color.rawValue].format, .invalid)
     }

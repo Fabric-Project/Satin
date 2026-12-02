@@ -133,7 +133,8 @@ generateRoundedBoxGeometryData(float width, float height, float depth, float rad
 
 // joinStyle: 0 = miter, 1 = bevel, 2 = round; others draw a bevel. capStyle: 0 = butt,
 // 1 = square, 2 = round; others draw round (capStyle is ignored when closed). pointWidthScales (multiples of width) and
-// pointColors are optional per point (pass NULL/0 for 1 and opaque white); each is
+// pointColors are optional per point (pass NULL/0 for 1 and opaque white), as are pointUps, the way
+// each point's ribbon faces (NULL/0 for `up`; each segment twists from its first point's facing to its next's); each is
 // indexed against the caller's original, pre-dedupe point array, carried along when
 // consecutive duplicate points are collapsed, and its last value pads out any points
 // beyond its count. Appends one stroke to `result`, after any it already holds, reusing its storage
@@ -154,7 +155,9 @@ void appendStrokeGeometryData(
     const float *pointWidthScales,
     int pointWidthScaleCount,
     const simd_float4 *pointColors,
-    int pointColorCount);
+    int pointColorCount,
+    const simd_float3 *pointUps,
+    int pointUpCount);
 
 #if defined(__cplusplus)
 }

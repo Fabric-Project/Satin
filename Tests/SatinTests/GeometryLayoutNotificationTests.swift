@@ -38,7 +38,7 @@ final class GeometryLayoutNotificationTests: XCTestCase {
     }
 
     private func points(positionStride: Int, order: Bool, count: Int = 128) throws -> Points {
-        var attributes: [(PointAttribute, PublishedAttribute)] = [
+        var attributes: [(AttributeName, PublishedAttribute)] = [
             (.position, try attribute(count: count, components: 3, stride: positionStride)),
             (.color, try attribute(count: count, components: 4, stride: 16)),
             (.custom("Scale"), try attribute(count: count, components: 3, stride: 12)),
@@ -89,7 +89,7 @@ final class GeometryLayoutNotificationTests: XCTestCase {
     func testRemovingOneOrEveryAttributeUpdatesTheLayout() throws {
         geometry.setPoints(try points(positionStride: 12, order: true))
 
-        geometry.removeAttribute(.Custom2)
+        geometry.removeAttribute(named: .custom("Order"))
         XCTAssertEqual(orderFormat(try XCTUnwrap(observedDescriptors.last)), .invalid)
 
         geometry.removeAttributes()

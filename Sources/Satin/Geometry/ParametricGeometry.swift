@@ -95,7 +95,7 @@ public final class ParametricGeometry: Geometry {
                 parent: interleavedBuffer,
                 offset: offset
             ),
-            for: .Position
+            named: .position
         )
 
         offset += MemoryLayout<Float>.size * 4
@@ -105,7 +105,7 @@ public final class ParametricGeometry: Geometry {
                 parent: interleavedBuffer,
                 offset: offset
             ),
-            for: .Normal
+            named: .normal
         )
 
         offset += MemoryLayout<Float>.size * 4
@@ -115,7 +115,7 @@ public final class ParametricGeometry: Geometry {
                 parent: interleavedBuffer,
                 offset: offset
             ),
-            for: .Texcoord
+            named: .texcoord
         )
 
         _updateGeometry = false

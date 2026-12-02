@@ -128,6 +128,22 @@ vertex BasicDiffuseVertexData basicDiffuseVertex(
     return out;
 }
 
+inline float4 basicDiffuseColorOf(BasicDiffuseVertexData in, constant BasicDiffuseUniforms &uniforms) {
+#if defined(HAS_COLOR)
+    return uniforms.color * in.color;
+#else
+    return uniforms.color;
+#endif
+}
+
+fragment void basicDiffuseShadowFragment(
+    BasicDiffuseVertexData in [[stage_in]],
+    constant BasicDiffuseUniforms &uniforms [[buffer(FragmentBufferMaterialUniforms)]]
+    SATIN_POINT_SPRITE_FRAGMENT_DATA
+    SATIN_SHADOW_ALPHA_FRAGMENT_DATA) {
+    SATIN_SHADOW_ALPHA(SATIN_POINT_SPRITE(basicDiffuseColorOf(in, uniforms)).a, in.position);
+}
+
 fragment FragmentOutput basicDiffuseFragment(
     BasicDiffuseVertexData in [[stage_in]],
 // inject lighting args
@@ -143,12 +159,10 @@ fragment FragmentOutput basicDiffuseFragment(
 #endif
     constant BasicDiffuseUniforms &uniforms [[buffer(FragmentBufferMaterialUniforms)]]
     SATIN_POINT_SPRITE_FRAGMENT_DATA
+    SATIN_SHADOW_ALPHA_FRAGMENT_DATA
     SATIN_ALPHA_OIT_FRAGMENT_DATA) {
-#if defined(HAS_COLOR)
-    const float4 color = SATIN_POINT_SPRITE(uniforms.color * in.color);
-#else
-    const float4 color = SATIN_POINT_SPRITE(uniforms.color);
-#endif
+    const float4 color = SATIN_POINT_SPRITE(basicDiffuseColorOf(in, uniforms));
+    SATIN_ALPHA_CUTOFF(color.a);
     float4 outColor = float4(0.0, 0.0, 0.0, color.a);
 
     const float3 N = normalize(in.worldNormal);

@@ -19,7 +19,8 @@ typedef enum FragmentBufferIndex {
     FragmentBufferProjectorTransforms = 17,
     FragmentBufferDirectShadows = 18,
     FragmentBufferDirectShadowMatrices = 19,
-    FragmentBufferPointSprite = 20
+    FragmentBufferPointSprite = 20,
+    FragmentBufferShadowAlpha = 21
 } FragmentBufferIndex;
 
 typedef enum FragmentTextureIndex {

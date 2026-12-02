@@ -40,8 +40,8 @@ public final class TextGeometry: Geometry {
         self.font = font
         super.init(context: context)
 
-        addAttribute(positionBuffer, for: .Position)
-        addAttribute(texcoordBuffer, for: .Texcoord)
+        addAttribute(positionBuffer, named: .position)
+        addAttribute(texcoordBuffer, named: .texcoord)
         setElements(indexElementBuffer)
 
         updateGeometryData()

@@ -14,8 +14,8 @@ final class PoseBoundsInvalidationTests: XCTestCase {
     private func makeGeometry(palette: JointPalette) -> Geometry {
         let geometry = QuadGeometry(context: context, size: 1)
         let count = geometry.vertexCount
-        geometry.addAttribute(UShort4BufferAttribute(defaultValue: .zero, data: Array(repeating: simd_ushort4.zero, count: count)), for: .JointIndices)
-        geometry.addAttribute(Float4BufferAttribute(defaultValue: .zero, data: Array(repeating: simd_float4(1, 0, 0, 0), count: count)), for: .JointWeights)
+        geometry.addAttribute(UShort4BufferAttribute(defaultValue: .zero, data: Array(repeating: simd_ushort4.zero, count: count)), named: .jointIndices)
+        geometry.addAttribute(Float4BufferAttribute(defaultValue: .zero, data: Array(repeating: simd_float4(1, 0, 0, 0), count: count)), named: .jointWeights)
         geometry.jointPalette = palette
         return geometry
     }

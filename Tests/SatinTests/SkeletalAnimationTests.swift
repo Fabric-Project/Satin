@@ -313,8 +313,8 @@ final class SkeletalAnimationTests: XCTestCase {
         let skinnedMeshes = loaded.root.getChildren().compactMap { $0 as? Mesh }.filter(\.geometry.isSkinned)
         XCTAssertEqual(skinnedMeshes.count, 5)
         for mesh in skinnedMeshes {
-            let weights = try XCTUnwrap(mesh.geometry.getAttribute(.JointWeights) as? Float4BufferAttribute)
-            let jointIndices = try XCTUnwrap(mesh.geometry.getAttribute(.JointIndices) as? UShort4BufferAttribute)
+            let weights = try XCTUnwrap(mesh.geometry.getAttribute(named: .jointWeights) as? Float4BufferAttribute)
+            let jointIndices = try XCTUnwrap(mesh.geometry.getAttribute(named: .jointIndices) as? UShort4BufferAttribute)
             let jointCount = try XCTUnwrap(mesh.geometry.jointPalette).jointCount
             for (indices, vertexWeights) in zip(jointIndices.data, weights.data) {
                 XCTAssertEqual(vertexWeights.sum(), 1, accuracy: 1e-4)
@@ -374,9 +374,9 @@ final class SkeletalAnimationTests: XCTestCase {
 
     /// Checks posed positions in world space, finding each vertex by its rest position.
     private func assertPosed(_ mesh: Mesh, _ expected: [simd_float3: simd_float3], file: StaticString = #filePath, line: UInt = #line) {
-        guard let positions = mesh.geometry.getAttribute(.Position) as? PackedFloat3BufferAttribute,
-              let jointIndices = mesh.geometry.getAttribute(.JointIndices) as? UShort4BufferAttribute,
-              let jointWeights = mesh.geometry.getAttribute(.JointWeights) as? Float4BufferAttribute,
+        guard let positions = mesh.geometry.getAttribute(named: .position) as? PackedFloat3BufferAttribute,
+              let jointIndices = mesh.geometry.getAttribute(named: .jointIndices) as? UShort4BufferAttribute,
+              let jointWeights = mesh.geometry.getAttribute(named: .jointWeights) as? Float4BufferAttribute,
               let palette = mesh.geometry.jointPalette
         else { return XCTFail("The loaded mesh is not skinned", file: file, line: line) }
 

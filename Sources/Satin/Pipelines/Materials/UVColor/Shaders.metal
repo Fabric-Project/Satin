@@ -34,6 +34,16 @@ vertex UVColorVertexData uvcolorVertex(
 }
 
 fragment half4 uvcolorFragment(UVColorVertexData in [[stage_in]]
-    SATIN_POINT_SPRITE_FRAGMENT_DATA) {
-    return SATIN_POINT_SPRITE(half4(half2(in.texcoord), 0.0h, 1.0h));
+    SATIN_POINT_SPRITE_FRAGMENT_DATA
+    SATIN_SHADOW_ALPHA_FRAGMENT_DATA) {
+    const half4 color = SATIN_POINT_SPRITE(half4(half2(in.texcoord), 0.0h, 1.0h));
+    SATIN_ALPHA_CUTOFF(color.a);
+    return color;
+}
+
+// Opaque but for a point sprite's shape.
+fragment void uvcolorShadowFragment(UVColorVertexData in [[stage_in]]
+    SATIN_POINT_SPRITE_FRAGMENT_DATA
+    SATIN_SHADOW_ALPHA_FRAGMENT_DATA) {
+    SATIN_SHADOW_ALPHA(SATIN_POINT_SPRITE(float4(1.0)).a, in.position);
 }

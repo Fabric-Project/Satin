@@ -10,40 +10,6 @@ import simd
 import SatinCore
 #endif
 
-/// What a point attribute means. Standard ones always take the same slot; custom ones take
-/// `Custom0` to `Custom8` in the order a `Points` declares them.
-public enum PointAttribute: Hashable {
-    case position
-    case normal
-    case color
-    case texcoord
-    /// Size in pixels, multiplying a material's point size.
-    case size
-    /// Where each point was last frame, in the same space as `position`: materials that output
-    /// velocity measure each point's own motion from it, not just its object's and the camera's.
-    case previousPosition
-    case custom(String)
-
-    /// The slot this attribute always takes, or nil for a custom one.
-    public var standardIndex: VertexAttributeIndex? {
-        switch self {
-            case .position: return .Position
-            case .normal: return .Normal
-            case .color: return .Color
-            case .texcoord: return .Texcoord
-            case .size: return .PointSize
-            case .previousPosition: return .PreviousPosition
-            case .custom: return nil
-        }
-    }
-
-    /// The slots custom attributes take, in declaration order. `Custom9` and `Custom10` are
-    /// reserved for `PointSize` and `PreviousPosition`.
-    public static let customIndices: [VertexAttributeIndex] = [
-        .Custom0, .Custom1, .Custom2, .Custom3, .Custom4, .Custom5, .Custom6, .Custom7, .Custom8
-    ]
-}
-
 /// One run of connected points: `range` of a `Points`' indices, back to its first when `closed`.
 public struct PointStrip: Equatable {
     public let range: Range<Int>
@@ -63,6 +29,8 @@ public enum PointTopology {
     case strips(ContiguousArray<PointStrip>)
     /// An index list, for any primitive.
     case indexed(ContiguousArray<UInt32>)
+    /// GPU-authored, immutable strip ranges and restart indices.
+    case gpuStrips(GPUPointStrips)
 }
 
 /// Whether the box around a set of points is known. Unknown bounds, as for points a GPU pass wrote,
@@ -84,16 +52,16 @@ public enum PointsBounds {
 
 public enum PointsError: Error, Equatable {
     case missingPosition
-    case duplicateAttribute(PointAttribute)
-    /// More custom attributes than `PointAttribute.customIndices` has slots for.
+    case duplicateAttribute(AttributeName)
+    /// More custom attributes than `AttributeName.customIndices` has slots for.
     case tooManyCustomAttributes(limit: Int)
     /// An attribute with fewer elements than there are positions.
-    case attributeTooShort(PointAttribute)
+    case attributeTooShort(AttributeName)
     /// A strip or index that reaches past the last point.
     case topologyOutOfRange
     /// Strips that overlap or aren't in the order of their first points.
     case stripsOutOfOrder
-    /// A GPU-written count with strips or indices, which would index past what was drawn.
+    /// A GPU-written count with CPU strips or indices, which could index past what was drawn.
     case drawArgumentsNeedImplicitTopology
     /// Draw arguments whose record isn't wholly inside their buffer, or at an offset that isn't a
     /// multiple of 4.
@@ -129,13 +97,11 @@ public struct PointsDrawArguments {
 /// A published set of points: immutable, so it can be held, queued and drawn by any number of
 /// consumers while its producer publishes the next. Draw it with `Geometry(context:points:primitiveType:)`.
 ///
-/// Attributes are resolved to their slots once, when the points are made: standard ones to their
-/// fixed slots, custom ones to `Custom0` onward in the order given.
+/// Attributes are held by name. They have no slots until a draw binds them: `Geometry.setPoints`
+/// gives each one its slot through `AttributeBindings`.
 public struct Points: Equatable {
     /// The attributes as declared, position first.
-    public let attributes: ContiguousArray<(key: PointAttribute, attribute: PublishedAttribute)>
-    /// Each attribute with the slot it binds to.
-    public let slots: ContiguousArray<(index: VertexAttributeIndex, attribute: PublishedAttribute)>
+    public let attributes: ContiguousArray<(key: AttributeName, attribute: PublishedAttribute)>
     public let position: PublishedAttribute
     public let topology: PointTopology
     /// The topology's indices, made once: strips with a restart between each, or the index list.
@@ -153,48 +119,50 @@ public struct Points: Equatable {
     public var drawsNothing: Bool {
         switch topology {
             case .implicit: return false
+            case let .gpuStrips(strips): return strips.count == 0
             case .indexed, .strips: return elements == nil
         }
     }
 
     /// Points with `attributes`, which must include `.position` and may each appear once. Every
     /// attribute has at least as many elements as there are positions. `drawArguments` gives a count a
-    /// GPU pass wrote, for implicit topology only.
-    public init(attributes: [(PointAttribute, PublishedAttribute)], topology: PointTopology, bounds: PointsBounds,
+    /// GPU pass wrote, for implicit or GPU strip topology only.
+    public init(attributes: [(AttributeName, PublishedAttribute)], topology: PointTopology, bounds: PointsBounds,
                 drawArguments: PointsDrawArguments? = nil) throws {
         guard let position = attributes.first(where: { $0.0 == .position })?.1 else { throw PointsError.missingPosition }
         guard attributes.filter({ $0.0 == .position }).count == 1 else { throw PointsError.duplicateAttribute(.position) }
 
-        var seen = Set<PointAttribute>()
-        var declared = ContiguousArray<(key: PointAttribute, attribute: PublishedAttribute)>()
-        var slots = ContiguousArray<(index: VertexAttributeIndex, attribute: PublishedAttribute)>()
-        var nextCustom = 0
+        var seen = Set<AttributeName>()
+        var declared = ContiguousArray<(key: AttributeName, attribute: PublishedAttribute)>()
         // Position first, then the rest in the order given.
-        for (key, attribute) in [(PointAttribute.position, position)] + attributes.filter({ $0.0 != .position }) {
+        for (key, attribute) in [(AttributeName.position, position)] + attributes.filter({ $0.0 != .position }) {
             guard seen.insert(key).inserted else { throw PointsError.duplicateAttribute(key) }
-            guard attribute.count >= position.count else { throw PointsError.attributeTooShort(key) }
-            let index: VertexAttributeIndex
-            if let standardIndex = key.standardIndex {
-                index = standardIndex
-            } else {
-                guard nextCustom < PointAttribute.customIndices.count else {
-                    throw PointsError.tooManyCustomAttributes(limit: PointAttribute.customIndices.count)
-                }
-                index = PointAttribute.customIndices[nextCustom]
-                nextCustom += 1
+            // Names a shader tells apart only by case would make the same macros.
+            if case let .custom(name) = key,
+               seen.contains(where: { if case let .custom(other) = $0 { return other != name && other.caseInsensitiveCompare(name) == .orderedSame }; return false })
+            {
+                throw PointsError.duplicateAttribute(key)
             }
+            guard attribute.count >= position.count else { throw PointsError.attributeTooShort(key) }
             declared.append((key, attribute))
-            slots.append((index, attribute))
+        }
+        // Checked here, so a draw can always give every attribute a slot.
+        var bindings = ContiguousArray<AttributeBinding>()
+        AttributeBindings.assign(declared.lazy.map(\.key), into: &bindings)
+        guard bindings.count == declared.count else {
+            throw PointsError.tooManyCustomAttributes(limit: AttributeName.customIndices.count)
         }
 
         self.attributes = declared
-        self.slots = slots
         self.position = position
         self.topology = topology
         self.elements = try Self.makeElements(for: topology, pointCount: position.count)
         self.bounds = bounds
         if drawArguments != nil {
-            guard case .implicit = topology else { throw PointsError.drawArgumentsNeedImplicitTopology }
+            switch topology {
+                case .implicit, .gpuStrips: break
+                default: throw PointsError.drawArgumentsNeedImplicitTopology
+            }
         }
         self.drawArguments = drawArguments
         self.version = PublishedVersion.next()
@@ -203,7 +171,6 @@ public struct Points: Equatable {
     /// Positions alone, every point in order.
     public init(position: PublishedAttribute, bounds: PointsBounds) {
         self.attributes = [(.position, position)]
-        self.slots = [(.Position, position)]
         self.position = position
         self.topology = .implicit
         self.elements = nil
@@ -220,7 +187,7 @@ public struct Points: Equatable {
     }
 
     /// The attribute declared for `key`, if any.
-    public func attribute(_ key: PointAttribute) -> PublishedAttribute? {
+    public func attribute(_ key: AttributeName) -> PublishedAttribute? {
         attributes.first(where: { $0.key == key })?.attribute
     }
 
@@ -236,6 +203,8 @@ public struct Points: Equatable {
         switch topology {
             case .implicit:
                 return nil
+            case let .gpuStrips(strips):
+                return strips.elements
             case let .indexed(given):
                 guard given.allSatisfy({ Int($0) < pointCount }) else { throw PointsError.topologyOutOfRange }
                 indices = given

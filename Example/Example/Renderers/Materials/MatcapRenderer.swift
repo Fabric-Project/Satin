@@ -74,7 +74,7 @@ class MatcapRenderer: BaseRenderer {
                 )
 
                 for index in VertexAttributeIndex.allCases {
-                    if let attribute = descriptor.attributeNamed(index.mdlName) {
+                    if let name = AttributeName(standardIndex: index), let attribute = descriptor.attributeNamed(index.mdlName) {
                         let offset = attribute.offset
                         switch attribute.format {
                             case .float3:
@@ -82,28 +82,28 @@ class MatcapRenderer: BaseRenderer {
                                     Float3InterleavedBufferAttribute(
                                         parent: buffer,
                                         offset: offset
-                                    ), for: index
+                                    ), named: name
                                 )
                             case .float2:
                                 geometry.addAttribute(
                                     Float2InterleavedBufferAttribute(
                                         parent: buffer,
                                         offset: offset
-                                    ), for: index
+                                    ), named: name
                                 )
                             case .float4:
                                 geometry.addAttribute(
                                     Float4InterleavedBufferAttribute(
                                         parent: buffer,
                                         offset: offset
-                                    ), for: index
+                                    ), named: name
                                 )
                             case .float:
                                 geometry.addAttribute(
                                     FloatInterleavedBufferAttribute(
                                         parent: buffer,
                                         offset: offset
-                                    ), for: index
+                                    ), named: name
                                 )
                             default:
                                 fatalError("Format not supported")

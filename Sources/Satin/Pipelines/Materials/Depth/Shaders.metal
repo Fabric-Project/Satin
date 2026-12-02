@@ -54,9 +54,20 @@ vertex DepthVertexData depthVertex(
 fragment float4 depthFragment(
     DepthVertexData in [[stage_in]],
     constant DepthUniforms &uniforms [[buffer(FragmentBufferMaterialUniforms)]]
-    SATIN_POINT_SPRITE_FRAGMENT_DATA) {
+    SATIN_POINT_SPRITE_FRAGMENT_DATA
+    SATIN_SHADOW_ALPHA_FRAGMENT_DATA) {
     const float depth = uniforms.invert ? 1.0 - in.depth : in.depth;
     float3 color = mix(float3(depth), turbo(depth), uniforms.color);
     color = dither8x8(in.position.xy, color);
-    return SATIN_POINT_SPRITE(float4(color, 1.0));
+    const float4 sprited = SATIN_POINT_SPRITE(float4(color, 1.0));
+    SATIN_ALPHA_CUTOFF(sprited.a);
+    return sprited;
+}
+
+// Opaque but for a point sprite's shape.
+fragment void depthShadowFragment(
+    DepthVertexData in [[stage_in]]
+    SATIN_POINT_SPRITE_FRAGMENT_DATA
+    SATIN_SHADOW_ALPHA_FRAGMENT_DATA) {
+    SATIN_SHADOW_ALPHA(SATIN_POINT_SPRITE(float4(1.0)).a, in.position);
 }

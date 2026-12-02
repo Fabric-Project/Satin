@@ -9,8 +9,8 @@ final class TextPiecesTests: XCTestCase {
     func testTextHasNoPiecesByDefault() throws {
         let geometry = makeText(try makeContext(), "Hi you")
         XCTAssertNil(geometry.pieces)
-        XCTAssertFalse(geometry.hasAttribute(.JointIndices))
-        XCTAssertFalse(geometry.hasAttribute(.JointWeights))
+        XCTAssertFalse(geometry.hasAttribute(named: .jointIndices))
+        XCTAssertFalse(geometry.hasAttribute(named: .jointWeights))
     }
 
     func testEachDrawnCharacterIsAPiece() throws {
@@ -64,7 +64,7 @@ final class TextPiecesTests: XCTestCase {
 
         geometry.pieceGeneration = .none
         XCTAssertNil(geometry.pieces)
-        XCTAssertFalse(geometry.hasAttribute(.JointIndices))
+        XCTAssertFalse(geometry.hasAttribute(named: .jointIndices))
 
         // Every glyph is recorded whatever the unit, so leaving none regroups in place too.
         geometry.pieceGeneration = .sentence
@@ -144,8 +144,8 @@ final class TextPiecesTests: XCTestCase {
     /// Every vertex carries the index of the one piece whose range holds it, at full weight.
     private func assertJointsMatchPieces(_ geometry: TesselatedTextGeometry, file: StaticString = #filePath, line: UInt = #line) throws {
         let pieces = try XCTUnwrap(geometry.pieces, file: file, line: line)
-        let jointIndices = try XCTUnwrap(geometry.getAttribute(.JointIndices) as? UShort4BufferAttribute, file: file, line: line)
-        let jointWeights = try XCTUnwrap(geometry.getAttribute(.JointWeights) as? Float4BufferAttribute, file: file, line: line)
+        let jointIndices = try XCTUnwrap(geometry.getAttribute(named: .jointIndices) as? UShort4BufferAttribute, file: file, line: line)
+        let jointWeights = try XCTUnwrap(geometry.getAttribute(named: .jointWeights) as? Float4BufferAttribute, file: file, line: line)
         XCTAssertEqual(jointIndices.count, geometry.vertexCount, file: file, line: line)
         XCTAssertEqual(pieces.vertexRanges.first?.lowerBound, 0, file: file, line: line)
         XCTAssertEqual(pieces.vertexRanges.last?.upperBound, geometry.vertexCount, "Every vertex is in a piece", file: file, line: line)

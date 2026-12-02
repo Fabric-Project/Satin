@@ -22,8 +22,8 @@ class ARPlaneMesh: Mesh {
     public init(context: Context, label: String, anchor: ARPlaneAnchor, material: Satin.Material) {
         self.anchor = anchor
         let geometry = Geometry(context: context)
-        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: []), for: .Position)
-        geometry.addAttribute(Float2BufferAttribute(defaultValue: .zero, data: []), for: .Texcoord)
+        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: []), named: .position)
+        geometry.addAttribute(Float2BufferAttribute(defaultValue: .zero, data: []), named: .texcoord)
         super.init(context: context, geometry: geometry, material: material)
         self.label = label
     }
@@ -42,8 +42,8 @@ class ARPlaneMesh: Mesh {
     }
 
     private func updateGeometry() {
-        guard let positionBuffer = geometry.getAttribute(.Position) as? Float3BufferAttribute,
-              let texcoordBuffer = geometry.getAttribute(.Texcoord) as? Float2BufferAttribute else { return }
+        guard let positionBuffer = geometry.getAttribute(named: .position) as? Float3BufferAttribute,
+              let texcoordBuffer = geometry.getAttribute(named: .texcoord) as? Float2BufferAttribute else { return }
 
         positionBuffer.data = anchor.geometry.vertices
         texcoordBuffer.data = anchor.geometry.textureCoordinates

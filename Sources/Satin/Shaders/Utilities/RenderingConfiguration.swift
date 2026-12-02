@@ -30,6 +30,13 @@ public struct RenderingConfiguration: Hashable {
 
     // Vertex Descriptor
     var vertexDescriptor = SatinVertexDescriptor()
+    /// The names the draw's attributes have, and their slots (`AttributeBindings`): what the
+    /// generated `Vertex` struct and the `HAS_` macros are named after. Empty for a material's own
+    /// layout, whose slots are named by their canonical names.
+    var attributeBindings = ContiguousArray<AttributeBinding>()
+    /// `attributeBindings`' custom names as one integer, 0 for none: the part of them the vertex
+    /// descriptor doesn't already tell apart.
+    var attributeNamesID = 0
     var tessellationDescriptor: TessellationDescriptor?
 
     // Instancing
@@ -53,12 +60,17 @@ public struct RenderingConfiguration: Hashable {
     var points: Bool = false
     var pointSprite: PointSprite = .square
 
+    // How alpha shapes the material's shadow (`ShadowAlpha`)
+    var shadowAlphaMode: ShadowAlphaMode = .opaque
+
     var defines: [ShaderDefine] = []
     var constants: [String] = []
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(blending)
         hasher.combine(vertexDescriptor)
+        // Only when set, so configurations without custom names hash exactly as before.
+        if attributeNamesID != 0 { hasher.combine(attributeNamesID) }
 
         hasher.combine(instancing)
         // Only when on, so configurations without skinning hash exactly as before.
@@ -75,6 +87,7 @@ public struct RenderingConfiguration: Hashable {
         // Only when set, so configurations without them hash exactly as before.
         if points { hasher.combine(points) }
         if pointSprite != .square { hasher.combine(pointSprite) }
+        if shadowAlphaMode != .opaque { hasher.combine(shadowAlphaMode) }
 
         if !defines.isEmpty { hasher.combine(defines) }
         if !constants.isEmpty { hasher.combine(constants) }
@@ -83,13 +96,17 @@ public struct RenderingConfiguration: Hashable {
     func getDefines() -> [ShaderDefine] {
         var results = defines
 
-        for attribute in VertexAttributeIndex.allCases {
-            switch vertexDescriptor.attributes[attribute.rawValue].format {
-                case .invalid:
-                    continue
-                default:
-                    results.append(ShaderDefine(key: attribute.shaderDefine, value: NSString(string: "true")))
+        // `HAS_<NAME>` for every attribute a shader reads through the vertex descriptor, and
+        // `SATIN_BUFFER_<NAME>` for every attribute, for shaders that read its buffer themselves.
+        AttributeBindings.forEachShaderName(descriptor: vertexDescriptor, bindings: attributeBindings) { name, index in
+            let described = vertexDescriptor.attributes[index.rawValue]
+            // The buffer the attribute is in as bound: an interleaved one shares its parent's.
+            var bufferIndex = index.bufferIndex.rawValue
+            if let described, described.format != .invalid {
+                results.append(ShaderDefine(key: "HAS_" + name.uppercased(), value: NSString(string: "true")))
+                bufferIndex = described.bufferIndex
             }
+            results.append(ShaderDefine(key: "SATIN_BUFFER_" + name.uppercased(), value: NSNumber(value: bufferIndex)))
         }
 
         if instancing { results.append(ShaderDefine(key: "INSTANCING", value: NSString(string: "true"))) }
@@ -106,6 +123,11 @@ public struct RenderingConfiguration: Hashable {
             case .disc: results.append(ShaderDefine(key: "SATIN_POINT_SPRITE_DISC", value: NSString(string: "true")))
             case .texture: results.append(ShaderDefine(key: "SATIN_POINT_SPRITE_TEXTURE", value: NSString(string: "true")))
         }
+        switch shadowAlphaMode {
+            case .opaque: break
+            case .cutoff: results.append(ShaderDefine(key: "SATIN_SHADOW_ALPHA_CUTOFF", value: NSString(string: "true")))
+            case .hashed: results.append(ShaderDefine(key: "SATIN_SHADOW_ALPHA_HASHED", value: NSString(string: "true")))
+        }
 
         return results
     }
@@ -119,6 +141,7 @@ extension RenderingConfiguration: Equatable {
     public static func == (lhs: RenderingConfiguration, rhs: RenderingConfiguration) -> Bool {
         lhs.blending == rhs.blending &&
             lhs.vertexDescriptor == rhs.vertexDescriptor &&
+            lhs.attributeNamesID == rhs.attributeNamesID &&
             lhs.instancing == rhs.instancing &&
             lhs.skinning == rhs.skinning &&
             lhs.lighting == rhs.lighting &&
@@ -130,6 +153,7 @@ extension RenderingConfiguration: Equatable {
             lhs.projectorCount == rhs.projectorCount &&
             lhs.points == rhs.points &&
             lhs.pointSprite == rhs.pointSprite &&
+            lhs.shadowAlphaMode == rhs.shadowAlphaMode &&
             lhs.defines == rhs.defines &&
             lhs.constants == rhs.constants &&
             lhs.tessellationDescriptor == rhs.tessellationDescriptor

@@ -35,15 +35,29 @@ vertex BasicColorVertexData basicColorVertex(
     return out;
 }
 
+inline float4 basicColorOf(BasicColorVertexData in, constant BasicColorUniforms &uniforms) {
+#if defined(HAS_COLOR)
+    return uniforms.color * in.color;
+#else
+    return uniforms.color;
+#endif
+}
+
 fragment FragmentOutput basicColorFragment(
     BasicColorVertexData in [[stage_in]],
     constant BasicColorUniforms &uniforms [[buffer(FragmentBufferMaterialUniforms)]]
     SATIN_POINT_SPRITE_FRAGMENT_DATA
+    SATIN_SHADOW_ALPHA_FRAGMENT_DATA
     SATIN_ALPHA_OIT_FRAGMENT_DATA) {
-#if defined(HAS_COLOR)
-    const float4 color = SATIN_POINT_SPRITE(uniforms.color * in.color);
-#else
-    const float4 color = SATIN_POINT_SPRITE(uniforms.color);
-#endif
+    const float4 color = SATIN_POINT_SPRITE(basicColorOf(in, uniforms));
+    SATIN_ALPHA_CUTOFF(color.a);
     return buildColorFragmentOutput(half4(color) SATIN_ALPHA_OIT_FORWARD_ARGS);
+}
+
+fragment void basicColorShadowFragment(
+    BasicColorVertexData in [[stage_in]],
+    constant BasicColorUniforms &uniforms [[buffer(FragmentBufferMaterialUniforms)]]
+    SATIN_POINT_SPRITE_FRAGMENT_DATA
+    SATIN_SHADOW_ALPHA_FRAGMENT_DATA) {
+    SATIN_SHADOW_ALPHA(SATIN_POINT_SPRITE(basicColorOf(in, uniforms)).a, in.position);
 }

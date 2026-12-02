@@ -8,6 +8,7 @@
 #include <CoreText/CoreText.h>
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <malloc/_malloc.h>
 #include <simd/simd.h>
 #include <iostream>
@@ -2656,18 +2657,21 @@ static simd_float3 strokeSideVector(simd_float3 tangent, simd_float3 up) {
 // polylines also drops a trailing point that duplicates the first, since
 // wraparound already connects back to it. Width scales and colors ride along in
 // lockstep: each may be shorter than pointCount (its last value pads the
-// remainder) or null/empty (every point defaults to 1 and opaque white).
+// remainder) or null/empty (every point defaults to 1, opaque white and `up`).
 static void strokeDedupeConsecutive(
     const simd_float3 *points, int pointCount,
     const float *pointWidthScales, int pointWidthScaleCount,
     const simd_float4 *pointColors, int pointColorCount,
+    const simd_float3 *pointUps, int pointUpCount, simd_float3 up,
     bool closed,
     std::vector<simd_float3> &outPoints,
     std::vector<float> &outWidthScales,
-    std::vector<simd_float4> &outColors) {
+    std::vector<simd_float4> &outColors,
+    std::vector<simd_float3> &outUps) {
     outPoints.clear();
     outWidthScales.clear();
     outColors.clear();
+    outUps.clear();
     if (pointCount <= 0) return;
 
     auto widthScaleAt = [&](int index) -> float {
@@ -2680,19 +2684,29 @@ static void strokeDedupeConsecutive(
         }
         return pointColors[std::min(index, pointColorCount - 1)];
     };
+    // A point's own up, unit length, or `up` where it has none or one of no length.
+    auto upAt = [&](int index) -> simd_float3 {
+        if (pointUps == nullptr || pointUpCount <= 0) { return up; }
+        const simd_float3 value = pointUps[std::min(index, pointUpCount - 1)];
+        const float length = simd_length(value);
+        return length > 1e-6f && std::isfinite(length) ? value / length : up;
+    };
 
     outPoints.reserve(pointCount);
     outWidthScales.reserve(pointCount);
     outColors.reserve(pointCount);
+    outUps.reserve(pointCount);
     outPoints.push_back(points[0]);
     outWidthScales.push_back(widthScaleAt(0));
     outColors.push_back(colorAt(0));
+    outUps.push_back(upAt(0));
 
     for (int i = 1; i < pointCount; i++) {
         if (simd_length(points[i] - outPoints.back()) > 1e-6f) {
             outPoints.push_back(points[i]);
             outWidthScales.push_back(widthScaleAt(i));
             outColors.push_back(colorAt(i));
+            outUps.push_back(upAt(i));
         }
     }
 
@@ -2700,6 +2714,7 @@ static void strokeDedupeConsecutive(
         outPoints.pop_back();
         outWidthScales.pop_back();
         outColors.pop_back();
+        outUps.pop_back();
     }
 }
 
@@ -2722,8 +2737,10 @@ struct StrokeScratch {
     std::vector<simd_float3> points;
     std::vector<float> widthScales;
     std::vector<simd_float4> colors;
+    std::vector<simd_float3> ups;
     std::vector<simd_float3> tangents;
-    std::vector<simd_float3> sides;
+    std::vector<simd_float3> startSides;
+    std::vector<simd_float3> endSides;
     std::vector<float> cumulativeLength;
     std::vector<StrokeJointResult> joints;
     std::vector<int> jointTriangleStarts;
@@ -2802,7 +2819,8 @@ static void strokeAppendDot(StrokeGeometryData &data, simd_float3 point, float h
 
 // joinStyle: 0 = miter, 1 = bevel, 2 = round; any other value draws a bevel. capStyle: 0 = butt,
 // 1 = square, 2 = round; any other value draws a round cap. Per-point width scales (multiples of
-// `width`) and colors are optional: see strokeDedupeConsecutive for how they pad and default.
+// `width`), colors and ups are optional: see strokeDedupeConsecutive for how they pad and default.
+// Each point faces its own up, so per-point ups twist the ribbon along each segment between them.
 void appendStrokeGeometryData(
     StrokeGeometryData *result,
     const simd_float3 *rawPoints,
@@ -2817,7 +2835,9 @@ void appendStrokeGeometryData(
     const float *rawPointWidthScales,
     int rawPointWidthScaleCount,
     const simd_float4 *rawPointColors,
-    int rawPointColorCount) {
+    int rawPointColorCount,
+    const simd_float3 *rawPointUps,
+    int rawPointUpCount) {
 
     StrokeGeometryData &data = *result;
 
@@ -2828,9 +2848,13 @@ void appendStrokeGeometryData(
     std::vector<simd_float3> &points = scratch.points;
     std::vector<float> &widthScales = scratch.widthScales;
     std::vector<simd_float4> &colors = scratch.colors;
+    std::vector<simd_float3> &ups = scratch.ups;
+    const simd_float3 safeUp =
+        simd_length(up) > 1e-6f ? simd_normalize(up) : simd_make_float3(0.0f, 1.0f, 0.0f);
     strokeDedupeConsecutive(rawPoints, rawPointCount, rawPointWidthScales, rawPointWidthScaleCount,
-                              rawPointColors, rawPointColorCount, closed, points, widthScales, colors);
-    const int n = (int)points.size();
+                              rawPointColors, rawPointColorCount, rawPointUps, rawPointUpCount, safeUp,
+                              closed, points, widthScales, colors, ups);
+    int n = (int)points.size();
 
     if (n == 0 || width <= 0.0f) {
         return;
@@ -2838,27 +2862,59 @@ void appendStrokeGeometryData(
 
     const float halfWidth = width * 0.5f;
     const int resolution = std::max(1, roundResolution);
-    const simd_float3 safeUp =
-        simd_length(up) > 1e-6f ? simd_normalize(up) : simd_make_float3(0.0f, 1.0f, 0.0f);
     const float safeMiterLimit = std::max(1.0f, miterLimit);
     // Any cap style but butt or square draws round, so sizing and drawing share this test.
     const bool roundCap = capStyle != 0 && capStyle != 1;
 
     if (n == 1) {
         if (roundCap) {
-            strokeAppendDot(data, points[0], halfWidth, widthScales[0], colors[0], safeUp, resolution);
+            strokeAppendDot(data, points[0], halfWidth, widthScales[0], colors[0], ups[0], resolution);
         }
         return;
     }
 
-    // One side vector per segment; segment s runs from points[s] to points[(s+1)%n].
+    // Each point's distance along the path, which u follows, as the GPU tessellator's does.
+    std::vector<float> &cumulativeLength = scratch.cumulativeLength;
+    cumulativeLength.assign(n, 0.0f);
+    for (int i = 1; i < n; i++) {
+        cumulativeLength[i] = cumulativeLength[i - 1] + simd_distance(points[i - 1], points[i]);
+    }
+    // An open stroke's points within an end's half width along the path fold into that end, as the
+    // GPU tessellator folds them: jitter where a drawn line starts or stops would otherwise turn the
+    // cap back on itself. They keep their distances, so u is unchanged.
+    if (!closed && n > 2) {
+        const float startReach = halfWidth * widthScales[0];
+        const float endReach = halfWidth * widthScales[n - 1];
+        const float pathLength = cumulativeLength[n - 1];
+        int kept = 1;
+        for (int i = 1; i < n; i++) {
+            const bool end = i == n - 1;
+            if (!end && (cumulativeLength[i] < startReach || pathLength - cumulativeLength[i] < endReach)) { continue; }
+            points[kept] = points[i];
+            widthScales[kept] = widthScales[i];
+            colors[kept] = colors[i];
+            ups[kept] = ups[i];
+            cumulativeLength[kept] = cumulativeLength[i];
+            kept++;
+        }
+        n = kept;
+        points.resize(n);
+        widthScales.resize(n);
+        colors.resize(n);
+        ups.resize(n);
+        cumulativeLength.resize(n);
+    }
+
+    // Two side vectors per segment, one at each end facing that point's own up; segment s runs from
+    // points[s] to points[(s+1)%n]. The segment twists between them, and both segments meeting at a
+    // point lie across the same up there, so a twist alone leaves no gap and a join lies flat.
     const int segmentCount = closed ? n : n - 1;
     std::vector<simd_float3> &tangents = scratch.tangents;
-    std::vector<simd_float3> &sides = scratch.sides;
-    std::vector<float> &cumulativeLength = scratch.cumulativeLength;
+    std::vector<simd_float3> &startSides = scratch.startSides;
+    std::vector<simd_float3> &endSides = scratch.endSides;
     tangents.resize(segmentCount);
-    sides.resize(segmentCount);
-    cumulativeLength.assign(n, 0.0f);
+    startSides.resize(segmentCount);
+    endSides.resize(segmentCount);
 
     for (int s = 0; s < segmentCount; s++) {
         const simd_float3 a = points[s];
@@ -2868,12 +2924,9 @@ void appendStrokeGeometryData(
         const simd_float3 tangent =
             segmentLength > 1e-9f ? delta / segmentLength : simd_make_float3(1.0f, 0.0f, 0.0f);
         tangents[s] = tangent;
-        sides[s] = strokeSideVector(tangent, safeUp);
-
-        const int nextIndex = s + 1;
-        if (nextIndex < n) {
-            cumulativeLength[nextIndex] = cumulativeLength[s] + segmentLength;
-        }
+        // As the GPU tessellator faces it.
+        startSides[s] = strokeSideVector(tangent, ups[s]);
+        endSides[s] = strokeSideVector(tangent, ups[(s + 1) % n]);
     }
     // A closed polyline's length includes its closing segment, so u reaches 1 back at the start.
     const float closingLength = closed ? simd_distance(points[n - 1], points[0]) : 0.0f;
@@ -2983,7 +3036,8 @@ void appendStrokeGeometryData(
         // back, against the first segment's tangent) and +1 at the end (forward, along the
         // last segment's). `segment` is the one segment touching this point.
         auto addCap = [&](int segment, simd_float3 neighbor, float direction) -> StrokeRailPair {
-            const simd_float3 side = sides[segment];
+            // The side at this end of the segment, facing this point's own up.
+            const simd_float3 side = direction < 0.0f ? startSides[segment] : endSides[segment];
             const simd_float3 tangent = tangents[segment];
             const simd_float3 normal = simd_normalize(simd_cross(tangent, side));
 
@@ -3037,8 +3091,8 @@ void appendStrokeGeometryData(
         }
 
         // Interior joint (or every point, when closed): both segments exist.
-        const simd_float3 sidePrev = sides[prevSeg];
-        const simd_float3 sideNext = sides[nextSeg];
+        const simd_float3 sidePrev = endSides[prevSeg];
+        const simd_float3 sideNext = startSides[nextSeg];
         const simd_float3 neighborPrev = points[i == 0 ? n - 1 : i - 1];
         const simd_float3 neighborNext = points[(i + 1) % n];
 

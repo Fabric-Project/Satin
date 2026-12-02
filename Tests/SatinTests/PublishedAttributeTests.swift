@@ -79,7 +79,7 @@ final class PublishedAttributeTests: XCTestCase {
                                            layout: AttributeLayout(scalar: .float32, components: 48, byteOffset: 0, byteStride: 192),
                                            count: 1)
         let geometry = Geometry(context: context, points: points, primitiveType: .point)
-        geometry.addAttribute(harmonics, for: .Custom0)
+        geometry.addAttribute(harmonics, named: .custom("harmonics"))
         geometry.update()
 
         XCTAssertTrue(harmonics.isPulled)

@@ -11,19 +11,14 @@
 import ARKit
 import Metal
 
-public func ARLidarMeshVertexDescriptor() -> MTLVertexDescriptor {
-    // position
-    let vertexDescriptor = MTLVertexDescriptor()
-
-    vertexDescriptor.attributes[0].format = MTLVertexFormat.float3
-    vertexDescriptor.attributes[0].offset = 0
-    vertexDescriptor.attributes[0].bufferIndex = 0
-
-    vertexDescriptor.layouts[0].stride = MemoryLayout<MTLPackedFloat3>.stride
-    vertexDescriptor.layouts[0].stepRate = 1
-    vertexDescriptor.layouts[0].stepFunction = .perVertex
-
-    return vertexDescriptor
+/// The layout ARKit's mesh vertices have, as a geometry a material takes its layout from: packed
+/// float3 positions in buffer 0 (`.Vertices`), where `ARLidarMesh` binds ARKit's vertex buffer.
+/// It holds no vertices itself.
+func makeARLidarMeshLayout(context: Context) -> Geometry {
+    let geometry = Geometry(context: context)
+    let vertices = InterleavedBuffer(index: .Vertices, data: nil, stride: MemoryLayout<MTLPackedFloat3>.stride, count: 0, source: nil)
+    geometry.addAttribute(Float3InterleavedBufferAttribute(parent: vertices, offset: 0), named: .position)
+    return geometry
 }
 
 public class ARLidarMesh: Renderable {
@@ -60,7 +55,7 @@ public class ARLidarMesh: Renderable {
     public init(context: Context, meshAnchor: ARMeshAnchor, material: Material) {
         self.meshAnchor = meshAnchor
         super.init(context: context, label: "Lidar Mesh \(meshAnchor.identifier)")
-        material.vertexDescriptor = ARLidarMeshVertexDescriptor()
+        material.setVertexLayout(of: makeARLidarMeshLayout(context: context))
         self.material = material
     }
 

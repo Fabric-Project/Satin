@@ -62,6 +62,10 @@ public struct Stroke: Equatable {
     public var widthScales: ContiguousArray<Float>
     /// Colors each point. May be shorter than `points` (its last value repeats) or empty (opaque white).
     public var colors: ContiguousArray<simd_float4>
+    /// The way the ribbon faces at each point, so it can twist along the line: each segment twists
+    /// from its first point's facing to its next's, and joins and caps lie across their own point's. May be shorter than `points` (its last value repeats) or empty
+    /// (`style.up` everywhere).
+    public var normals: ContiguousArray<simd_float3>
     /// Texture u at this stroke's first and last tips. A cut made with `revealingTexture` sets it so
     /// the texture stays where it was on the whole line.
     public var textureRange: simd_float2 = [0, 1]
@@ -72,14 +76,15 @@ public struct Stroke: Equatable {
         self.init(points: points, closed: closed, colors: [color], style: style, widthScales: widthScales)
     }
 
-    /// A stroke colored per point.
+    /// A stroke colored, and optionally facing, per point.
     public init(points: ContiguousArray<simd_float3>, closed: Bool = false, colors: ContiguousArray<simd_float4>,
-                style: Style = Style(), widthScales: ContiguousArray<Float> = []) {
+                style: Style = Style(), widthScales: ContiguousArray<Float> = [], normals: ContiguousArray<simd_float3> = []) {
         self.points = points
         self.closed = closed
         self.colors = colors
         self.style = style
         self.widthScales = widthScales
+        self.normals = normals
     }
 
     /// A stroke along `path`, closed when the path is. The path is sampled here with `angleLimit`
@@ -95,8 +100,11 @@ public struct Stroke: Equatable {
 public extension Stroke {
     /// One stroke per strip of `points` (one for points without strips), in `style`, closed where the
     /// strip is or `closesAll`. Each point's `.size` multiplies the width and its `.color` colors it.
+    /// Its `.normal`, or else its `.rotation` turning `style.up`, is the way its ribbon faces.
     /// Nil when the CPU can't read the points: they must have been written by the CPU (see
     /// `PublishedAttribute.isCPUWritten`), as a GPU pass's points can't be without a readback.
+    /// Nil too for an index list, which has no line order to follow: only implicit points and strips
+    /// are stroked, as `GPUStrokeTessellation` does.
     static func strokes(from points: Points, style: Style, closesAll: Bool) -> [Stroke]? {
         guard let positionFloats = points.position.cpuFloats(components: 3) else { return nil }
         var colorFloats: ContiguousArray<Float>?
@@ -109,11 +117,28 @@ public extension Stroke {
             guard let floats = size.cpuFloats(components: 1) else { return nil }
             sizes = floats
         }
+        var normalFloats: ContiguousArray<Float>?
+        if let normal = points.attribute(.normal) {
+            guard let floats = normal.cpuFloats(components: 3) else { return nil }
+            normalFloats = floats
+        } else if let rotation = points.attribute(.rotation) {
+            guard let floats = rotation.cpuFloats(components: 4) else { return nil }
+            var turned = ContiguousArray<Float>()
+            turned.reserveCapacity(points.count * 3)
+            for index in 0 ..< points.count {
+                let vector = simd_float4(floats[index * 4], floats[index * 4 + 1], floats[index * 4 + 2], floats[index * 4 + 3])
+                // A rotation of no length leaves `up` as it is, as the GPU tessellator does.
+                let up = simd_length(vector) > 1e-6 ? simd_quatf(vector: simd_normalize(vector)).act(style.up) : style.up
+                turned.append(contentsOf: [up.x, up.y, up.z])
+            }
+            normalFloats = turned
+        }
 
         let ranges: [(range: Range<Int>, closed: Bool)]
         switch points.topology {
             case let .strips(strips): ranges = strips.map { ($0.range, closesAll || $0.closed) }
-            case .implicit, .indexed: ranges = [(0 ..< points.count, closesAll)]
+            case .implicit: ranges = [(0 ..< points.count, closesAll)]
+            case .indexed, .gpuStrips: return nil
         }
         return ranges.compactMap { strip in
             guard !strip.range.isEmpty else { return nil }
@@ -124,7 +149,11 @@ public extension Stroke {
                 ContiguousArray(strip.range.map { simd_float4(floats[$0 * 4], floats[$0 * 4 + 1], floats[$0 * 4 + 2], floats[$0 * 4 + 3]) })
             } ?? []
             let widthScales = sizes.map { values in ContiguousArray(strip.range.map { values[$0] }) } ?? []
-            return Stroke(points: strokePoints, closed: strip.closed, colors: colors, style: style, widthScales: widthScales)
+            let normals = normalFloats.map { floats in
+                ContiguousArray(strip.range.map { simd_float3(floats[$0 * 3], floats[$0 * 3 + 1], floats[$0 * 3 + 2]) })
+            } ?? []
+            return Stroke(points: strokePoints, closed: strip.closed, colors: colors, style: style, widthScales: widthScales,
+                          normals: normals)
         }
     }
 
@@ -136,7 +165,7 @@ public extension Stroke {
     }
 
     /// The part of this stroke between `start` and `end`, as fractions of its length from 0 to 1, in
-    /// either order. It has real caps and joins, and widths and colors are interpolated at each cut.
+    /// either order. It has real caps and joins, and widths, colors and normals are interpolated at each cut.
     /// The whole range returns this stroke unchanged; any less of a closed stroke is open. An empty
     /// range has no points. A stroke of one point has no length to cut, so it stays whole otherwise.
     /// With `revealingTexture` the texture stays put on the line instead of fitting to what is left.
@@ -173,7 +202,7 @@ public extension Stroke {
 
     /// This stroke cut into dashes of `length` with gaps of `gap`, measured along the line, each a
     /// stroke of its own with this stroke's style, so it has real caps and joins. `offset` slides the
-    /// pattern along the line. Widths and colors are interpolated at each cut. A closed stroke dashes
+    /// pattern along the line. Widths, colors and normals are interpolated at each cut. A closed stroke dashes
     /// around its loop. A length or gap of 0, or a stroke of fewer than two points, stays whole. Each
     /// dash fits the whole texture, or with `revealingTexture` shows its part of this stroke's.
     func dashed(length: Float, gap: Float, offset: Float = 0, revealingTexture: Bool = false) -> [Stroke] {
@@ -202,6 +231,9 @@ public extension Stroke {
             }
             if !colors.isEmpty {
                 current.colors.append(simd_mix(value(colors, at: segment), value(colors, at: next), simd_float4(repeating: fraction)))
+            }
+            if !normals.isEmpty {
+                current.normals.append(simd_mix(value(normals, at: segment), value(normals, at: next), simd_float3(repeating: fraction)))
             }
         }
         var dashStart: Float = 0
@@ -256,10 +288,10 @@ public enum StrokePieces: Equatable {
 
 /// A triangulated ribbon mesh tessellated from one or more `Stroke`s, with joins
 /// (miter/bevel/round), caps (butt/square/round), and optional per-point width scales
-/// and colors. Beyond the usual Position/Normal/Texcoord/Color, each vertex carries
-/// `.Custom0` (side, width scale relative to its stroke's `style.width`, corner type, reserved),
-/// `.Custom1` (core point) and `.Custom2` (neighbor point), so a shader can rebuild a
-/// camera-facing offset instead of trusting Position outright. Texcoord's u runs from 0 to 1 by
+/// and colors. Beyond position, normal, texcoord and color, each vertex carries the custom
+/// attributes `strokeShape` (side, width scale relative to its stroke's `style.width`, corner type,
+/// reserved), `strokeCore` (core point) and `strokeNeighbor` (neighbor point), so a shader can
+/// rebuild a camera-facing offset instead of trusting position outright: `in.strokeShape` and so on. Texcoord's u runs from 0 to 1 by
 /// length along each stroke.
 ///
 /// Tessellation runs in SatinCore (`appendStrokeGeometryData`) for performance, straight
@@ -267,6 +299,13 @@ public enum StrokePieces: Equatable {
 /// more. The vertex and index buffers, and their attributes, are made once. Each update uploads
 /// into a new Metal buffer, so a draw already recorded keeps the ribbon it was recorded with.
 public final class StrokeGeometry: Geometry {
+    /// Side, width scale, corner type and a reserved value, per vertex.
+    public static let shapeAttribute = "strokeShape"
+    /// The point on the stroke's line each vertex is offset from.
+    public static let coreAttribute = "strokeCore"
+    /// The neighboring line point each vertex's offset is measured against.
+    public static let neighborAttribute = "strokeNeighbor"
+
     private var geometryData: StrokeGeometryData = createStrokeGeometryData()
     private let ribbonVertexBuffer = InterleavedBuffer(index: .Vertices, data: nil, stride: MemoryLayout<StrokeVertex>.stride, count: 0, source: nil)
     private let ribbonIndexBuffer = ElementBuffer(type: .uint32, data: nil, count: 0, source: nil)
@@ -274,13 +313,13 @@ public final class StrokeGeometry: Geometry {
     public init(context: Context) {
         super.init(context: context, primitiveType: .triangle, windingOrder: .counterClockwise)
         mutability = .dynamicData
-        addAttribute(Float3InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.position)!), for: .Position)
-        addAttribute(Float3InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.normal)!), for: .Normal)
-        addAttribute(Float2InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.uv)!), for: .Texcoord)
-        addAttribute(Float4InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.custom0)!), for: .Custom0)
-        addAttribute(Float3InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.custom1)!), for: .Custom1)
-        addAttribute(Float3InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.custom2)!), for: .Custom2)
-        addAttribute(Float4InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.color)!), for: .Color)
+        addAttribute(Float3InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.position)!), named: .position)
+        addAttribute(Float3InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.normal)!), named: .normal)
+        addAttribute(Float2InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.uv)!), named: .texcoord)
+        addAttribute(Float4InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.custom0)!), named: .custom(StrokeGeometry.shapeAttribute))
+        addAttribute(Float3InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.custom1)!), named: .custom(StrokeGeometry.coreAttribute))
+        addAttribute(Float3InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.custom2)!), named: .custom(StrokeGeometry.neighborAttribute))
+        addAttribute(Float4InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.color)!), named: .color)
         setElements(ribbonIndexBuffer)
     }
 
@@ -316,28 +355,32 @@ public final class StrokeGeometry: Geometry {
             stroke.points.withUnsafeBufferPointer { pointsBuffer in
                 stroke.widthScales.withUnsafeBufferPointer { widthScalesBuffer in
                     stroke.colors.withUnsafeBufferPointer { colorsBuffer in
-                        appendStrokeGeometryData(
-                            &geometryData,
-                            pointsBuffer.baseAddress,
-                            Int32(pointsBuffer.count),
-                            stroke.closed,
-                            stroke.style.width,
-                            stroke.style.join.rawValue,
-                            stroke.style.cap.rawValue,
-                            stroke.style.miterLimit,
-                            stroke.style.up,
-                            Int32(stroke.style.roundResolution),
-                            widthScalesBuffer.baseAddress,
-                            Int32(widthScalesBuffer.count),
-                            colorsBuffer.baseAddress,
-                            Int32(colorsBuffer.count)
-                        )
+                        stroke.normals.withUnsafeBufferPointer { normalsBuffer in
+                            appendStrokeGeometryData(
+                                &geometryData,
+                                pointsBuffer.baseAddress,
+                                Int32(pointsBuffer.count),
+                                stroke.closed,
+                                stroke.style.width,
+                                stroke.style.join.rawValue,
+                                stroke.style.cap.rawValue,
+                                stroke.style.miterLimit,
+                                stroke.style.up,
+                                Int32(stroke.style.roundResolution),
+                                widthScalesBuffer.baseAddress,
+                                Int32(widthScalesBuffer.count),
+                                colorsBuffer.baseAddress,
+                                Int32(colorsBuffer.count),
+                                normalsBuffer.baseAddress,
+                                Int32(normalsBuffer.count)
+                            )
+                        }
                     }
                 }
             }
             if bendAngle > 0, let vertices = geometryData.vertexData {
                 Self.bendNormals(vertices, range: firstVertex ..< Int(geometryData.vertexCount),
-                                 up: simd_normalize(stroke.style.up), angle: bendAngle)
+                                 up: stroke.normals.isEmpty ? simd_normalize(stroke.style.up) : nil, angle: bendAngle)
             }
             if stroke.textureRange != [0, 1], let vertices = geometryData.vertexData {
                 for vertexIndex in firstVertex ..< Int(geometryData.vertexCount) {
@@ -360,11 +403,13 @@ public final class StrokeGeometry: Geometry {
     }
 
     /// Each normal tilted by `angle` from `up` toward its vertex's offset from its core point
-    /// (`custom1`); a vertex on the line itself keeps facing `up`.
-    private static func bendNormals(_ vertices: UnsafeMutablePointer<StrokeVertex>, range: Range<Int>, up: simd_float3, angle: Float) {
+    /// (`custom1`); a vertex on the line itself keeps facing `up`. A nil `up` is each vertex's own
+    /// normal, for a ribbon that twists.
+    private static func bendNormals(_ vertices: UnsafeMutablePointer<StrokeVertex>, range: Range<Int>, up fixedUp: simd_float3?, angle: Float) {
         let upAmount = cos(angle)
         let outAmount = sin(angle)
         for index in range {
+            let up = fixedUp ?? vertices[index].normal
             var radial = vertices[index].position - vertices[index].custom1
             radial -= simd_dot(radial, up) * up
             let length = simd_length(radial)

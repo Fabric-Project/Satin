@@ -121,11 +121,11 @@ public final class SlugTextGeometry: Geometry {
         self.lineSpacing = lineSpacing
         super.init(context: context)
 
-        addAttribute(positionBuffer, for: .Position)
-        addAttribute(glyphDataBuffer, for: .Custom0)
-        addAttribute(glyphBoundsBuffer, for: .Custom1)
-        addAttribute(inverseJacobianBuffer, for: .Custom2)
-        addAttribute(bandTransformBuffer, for: .Custom3)
+        addAttribute(positionBuffer, named: .position)
+        addAttribute(glyphDataBuffer, named: .custom("glyphData"))
+        addAttribute(glyphBoundsBuffer, named: .custom("glyphBounds"))
+        addAttribute(inverseJacobianBuffer, named: .custom("inverseJacobian"))
+        addAttribute(bandTransformBuffer, named: .custom("bandTransform"))
         setElements(indexElementBuffer)
 
         updateGeometryData()

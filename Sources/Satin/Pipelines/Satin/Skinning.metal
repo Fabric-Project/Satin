@@ -55,12 +55,12 @@ static inline float3x3 satinSkinNormalMatrix(float4x4 skin) {
 #define SATIN_SKIN_NORMAL(v) SATIN_SKIN_DIRECTION(v, float3(0.0, 0.0, 1.0))
 #endif
 
-// Where `v` was last frame, in object space then clip space, for velocity. Custom10 is
-// VertexAttributeIndex.PreviousPosition: last frame's position for geometry deformed on the CPU.
+// Where `v` was last frame, in object space then clip space, for velocity. `previousPosition` is
+// last frame's position for geometry deformed on the CPU.
 // Each instance uses its own last-frame matrix. The clip-space form reads the vertex function's
 // `vertexUniforms` and `amp_id`, and when instancing `instanceUniforms` and `instanceID`.
-#if defined(HAS_CUSTOM10)
-#define SATIN_PREVIOUS_POSITION(v) SATIN_PREVIOUS_SKIN_TRANSFORM(v, float4(v.custom10.xyz, 1.0))
+#if defined(HAS_PREVIOUSPOSITION)
+#define SATIN_PREVIOUS_POSITION(v) SATIN_PREVIOUS_SKIN_TRANSFORM(v, float4(v.previousPosition.xyz, 1.0))
 #else
 #define SATIN_PREVIOUS_POSITION(v) SATIN_PREVIOUS_SKIN_POSITION(v)
 #endif
@@ -70,10 +70,10 @@ static inline float3x3 satinSkinNormalMatrix(float4x4 skin) {
 #define SATIN_PREVIOUS_CLIP_POSITION(v) (vertexUniforms[amp_id].previousModelViewProjectionMatrix * SATIN_PREVIOUS_POSITION(v))
 #endif
 
-// A point's size in pixels: the material's `size` times the vertex's own when the geometry has
-// one. Custom9 is VertexAttributeIndex.PointSize, a points' `.size` attribute.
-#if defined(HAS_CUSTOM9)
-#define SATIN_POINT_SIZE(v, size) ((size) * v.custom9)
+// A point's size in pixels: the material's size times the vertex's own `size` attribute when the
+// geometry has one.
+#if defined(HAS_SIZE)
+#define SATIN_POINT_SIZE(v, materialSize) ((materialSize) * v.size)
 #else
-#define SATIN_POINT_SIZE(v, size) (size)
+#define SATIN_POINT_SIZE(v, materialSize) (materialSize)
 #endif

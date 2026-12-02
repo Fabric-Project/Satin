@@ -46,25 +46,25 @@ final class GeometryPiecesTests: XCTestCase {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let geometry = makeGeometry(context: Context(device: device, sampleCount: 1, colorPixelFormat: .bgra8Unorm))
         try geometry.setPieces(make())
-        let jointIndices = try XCTUnwrap(geometry.getAttribute(.JointIndices) as? UShort4BufferAttribute).data.map(\.x)
+        let jointIndices = try XCTUnwrap(geometry.getAttribute(named: .jointIndices) as? UShort4BufferAttribute).data.map(\.x)
         XCTAssertEqual(jointIndices, Array(repeating: 1, count: 6) + Array(repeating: 2, count: 6) + Array(repeating: 4, count: 6))
-        XCTAssertEqual(try XCTUnwrap(geometry.getAttribute(.JointWeights) as? Float4BufferAttribute).data, Array(repeating: simd_float4(1, 0, 0, 0), count: 18))
+        XCTAssertEqual(try XCTUnwrap(geometry.getAttribute(named: .jointWeights) as? Float4BufferAttribute).data, Array(repeating: simd_float4(1, 0, 0, 0), count: 18))
 
         geometry.setPieces(nil)
         XCTAssertNil(geometry.pieces)
-        XCTAssertFalse(geometry.hasAttribute(.JointIndices))
-        XCTAssertFalse(geometry.hasAttribute(.JointWeights))
+        XCTAssertFalse(geometry.hasAttribute(named: .jointIndices))
+        XCTAssertFalse(geometry.hasAttribute(named: .jointWeights))
     }
 
     func testRegroupingKeepsTheWeightsItWrote() throws {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let geometry = makeGeometry(context: Context(device: device, sampleCount: 1, colorPixelFormat: .bgra8Unorm))
         try geometry.setPieces(make())
-        let weights = try XCTUnwrap(geometry.getAttribute(.JointWeights))
+        let weights = try XCTUnwrap(geometry.getAttribute(named: .jointWeights))
         // Regrouped flat: three top-level pieces over the same 18 vertices.
         try geometry.setPieces(make(parentIndices: [-1, -1, -1], centers: [.zero, .zero, .zero], sizes: [1, 2, 5],
                                     vertexRanges: [0 ..< 6, 6 ..< 12, 12 ..< 18]))
-        XCTAssertTrue(geometry.getAttribute(.JointWeights) === weights, "Same vertices: the uniform weights stay")
+        XCTAssertTrue(geometry.getAttribute(named: .jointWeights) === weights, "Same vertices: the uniform weights stay")
     }
 
     func testAPaletteWithFewerJointsThanPiecesDoesNotSkin() throws {
@@ -90,7 +90,7 @@ final class GeometryPiecesTests: XCTestCase {
     /// The 18 vertices `vertexRanges` covers.
     private func makeGeometry(context: Context) -> Geometry {
         let geometry = Geometry(context: context)
-        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: Array(repeating: .zero, count: 18)), for: .Position)
+        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: Array(repeating: .zero, count: 18)), named: .position)
         return geometry
     }
 

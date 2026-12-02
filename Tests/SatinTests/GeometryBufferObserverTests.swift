@@ -35,7 +35,7 @@ final class GeometryBufferObserverTests: XCTestCase {
     func testAnAncestorsCachedBoundsSeeADescendantsBufferChangeBeforeAnyUpdate() {
         let positions = makePositions(extent: 1)
         let geometry = Geometry(context: context)
-        geometry.addAttribute(positions, for: .Position)
+        geometry.addAttribute(positions, named: .position)
         let mesh = Mesh(context: context, geometry: geometry, material: nil)
         let parent = Object(context: context, label: "Parent", [mesh])
 
@@ -60,7 +60,7 @@ final class GeometryBufferObserverTests: XCTestCase {
     func testChangedPositionsUseFreshBoundsWithoutRebuildingAStaleHierarchy() throws {
         let positions = Float3BufferAttribute(defaultValue: .zero, data: [[0, 0, 0], [1, 0, 0], [0, 1, 0]])
         let geometry = Geometry(context: context)
-        geometry.addAttribute(positions, for: .Position)
+        geometry.addAttribute(positions, named: .position)
         XCTAssertNotNil(geometry.bvh, "An explicit spatial query can build the hierarchy")
         XCTAssertFalse(geometry.updateBVH)
         XCTAssertEqual(geometry.bounds.max.x, 1, accuracy: 1e-5)
@@ -85,7 +85,7 @@ final class GeometryBufferObserverTests: XCTestCase {
             let buffer = InterleavedBuffer(index: .Vertices, data: bytes.baseAddress,
                 stride: MemoryLayout<SIMD4<Float>>.stride * 2, count: 3, source: nil)
             let geometry = Geometry(context: context)
-            geometry.addAttribute(Float4InterleavedBufferAttribute(parent: buffer, offset: MemoryLayout<SIMD4<Float>>.stride), for: .Position)
+            geometry.addAttribute(Float4InterleavedBufferAttribute(parent: buffer, offset: MemoryLayout<SIMD4<Float>>.stride), named: .position)
             XCTAssertEqual(geometry.bounds.min, [-2, -3, -4])
             XCTAssertEqual(geometry.bounds.max, [2, 3, 4])
             XCTAssertTrue(geometry.updateBVH)
@@ -100,7 +100,7 @@ final class GeometryBufferObserverTests: XCTestCase {
     func testAGeometryBeingDestroyedSendsNoUpdate() throws {
         var geometry: Geometry? = BoxGeometry(context: context)
         let positions = makePositions(extent: 1)
-        try XCTUnwrap(geometry).addAttribute(positions, for: .Position)
+        try XCTUnwrap(geometry).addAttribute(positions, named: .position)
         XCTAssertNotNil(geometry?.elementBuffer, "it has indices to let go of too")
         let counter = UpdateCounter(try XCTUnwrap(geometry))
 
@@ -115,8 +115,8 @@ final class GeometryBufferObserverTests: XCTestCase {
         let geometry = Geometry(context: context)
         let original = makePositions(extent: 1)
         let replacement = makePositions(extent: 1)
-        geometry.addAttribute(original, for: .Position)
-        geometry.addAttribute(replacement, for: .Position)
+        geometry.addAttribute(original, named: .position)
+        geometry.addAttribute(replacement, named: .position)
         let counter = UpdateCounter(geometry)
 
         original.data = [.zero, .one]
@@ -147,8 +147,8 @@ final class GeometryBufferObserverTests: XCTestCase {
         let positions = makePositions(extent: 1)
         let first = Geometry(context: context)
         let second = Geometry(context: context)
-        first.addAttribute(positions, for: .Position)
-        second.addAttribute(positions, for: .Position)
+        first.addAttribute(positions, named: .position)
+        second.addAttribute(positions, named: .position)
         let firstCounter = UpdateCounter(first)
         let secondCounter = UpdateCounter(second)
 
@@ -161,19 +161,19 @@ final class GeometryBufferObserverTests: XCTestCase {
     func testAnInterleavedBufferSharedWithinOneGeometryRegistersOnceAndUntilItsLastAttributeGoes() {
         let geometry = Geometry(context: context)
         let interleaved = InterleavedBuffer(index: .Vertices, data: nil, stride: MemoryLayout<simd_float4>.stride * 2, count: 0, source: nil)
-        geometry.addAttribute(Float4InterleavedBufferAttribute(parent: interleaved, offset: 0), for: .Position)
-        geometry.addAttribute(Float4InterleavedBufferAttribute(parent: interleaved, offset: MemoryLayout<simd_float4>.stride), for: .Normal)
+        geometry.addAttribute(Float4InterleavedBufferAttribute(parent: interleaved, offset: 0), named: .position)
+        geometry.addAttribute(Float4InterleavedBufferAttribute(parent: interleaved, offset: MemoryLayout<simd_float4>.stride), named: .normal)
         XCTAssertEqual(interleaved.observerCount, 1, "two attributes on one buffer register the geometry once")
 
         let counter = UpdateCounter(geometry)
-        geometry.removeAttribute(.Normal)
+        geometry.removeAttribute(named: .normal)
         counter.reset()
         let vertexData = UnsafeMutableRawPointer.allocate(byteCount: interleaved.stride, alignment: MemoryLayout<simd_float4>.alignment)
         defer { vertexData.deallocate() }
         interleaved.updateData(data: vertexData, stride: interleaved.stride, count: 0, source: nil)
         XCTAssertEqual(counter.count, 1, "the position attribute still uses the buffer")
 
-        geometry.removeAttribute(.Position)
+        geometry.removeAttribute(named: .position)
         XCTAssertEqual(interleaved.observerCount, 0, "the last attribute's removal unregisters the geometry")
     }
 
@@ -183,7 +183,7 @@ final class GeometryBufferObserverTests: XCTestCase {
         weak var releasedGeometry: Geometry?
         do {
             let geometry = Geometry(context: context)
-            geometry.addAttribute(positions, for: .Position)
+            geometry.addAttribute(positions, named: .position)
             geometry.setElements(elements)
             releasedGeometry = geometry
         }

@@ -134,7 +134,7 @@ final class SkinningTests: XCTestCase {
                     (.position, try! PublishedAttribute.publishing(quad, scalar: .float32, components: 3, allocator: allocator)),
                     (.previousPosition, try! PublishedAttribute.publishing(previous, scalar: .float32, components: 3, allocator: allocator)),
                 ], topology: .implicit, bounds: .unknown)
-                XCTAssertEqual(points.slots.map(\.index), [.Position, .PreviousPosition])
+                XCTAssertEqual(AttributeBindings.bindings(for: points).map(\.index), [.Position, .PreviousPosition])
                 let mesh = Mesh(context: context, label: "Quad", geometry: Geometry(context: context, points: points, primitiveType: .triangle),
                                 material: VelocityMaterial(context: context))
                 mesh.cullMode = .none
@@ -433,8 +433,8 @@ final class SkinningTests: XCTestCase {
         var notifications = 0
         let subscription = view.onUpdate.sink { _ in notifications += 1 }
         let jointedBar = makeBarGeometry(context: context, withJoints: true)
-        for index in [VertexAttributeIndex.JointIndices, .JointWeights] {
-            source.addAttribute(try XCTUnwrap(jointedBar.getAttribute(index)), for: index)
+        for name in [AttributeName.jointIndices, .jointWeights] {
+            source.addAttribute(try XCTUnwrap(jointedBar.getAttribute(named: name)), named: name)
         }
         withExtendedLifetime(subscription) {
             XCTAssertGreaterThan(notifications, 0, "Meshes drawing the view must hear about changes to its source")
@@ -759,13 +759,13 @@ final class SkinningTests: XCTestCase {
             ]
         }
         let geometry = Geometry(context: context)
-        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: positions), for: .Position)
-        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: Array(repeating: simd_float3(0, 0, 1), count: positions.count)), for: .Normal)
-        geometry.addAttribute(Float2BufferAttribute(defaultValue: .zero, data: positions.map { simd_float2($0.x + 0.5, $0.y * 0.5 + 0.5) }), for: .Texcoord)
+        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: positions), named: .position)
+        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: Array(repeating: simd_float3(0, 0, 1), count: positions.count)), named: .normal)
+        geometry.addAttribute(Float2BufferAttribute(defaultValue: .zero, data: positions.map { simd_float2($0.x + 0.5, $0.y * 0.5 + 0.5) }), named: .texcoord)
         if withJoints {
             let indices = positions.map { simd_ushort4($0.y > 1e-4 ? 1 : 0, 0, 0, 0) }
-            geometry.addAttribute(UShort4BufferAttribute(defaultValue: simd_ushort4(0, 0, 0, 0), data: indices), for: .JointIndices)
-            geometry.addAttribute(Float4BufferAttribute(defaultValue: .zero, data: Array(repeating: simd_float4(1, 0, 0, 0), count: positions.count)), for: .JointWeights)
+            geometry.addAttribute(UShort4BufferAttribute(defaultValue: simd_ushort4(0, 0, 0, 0), data: indices), named: .jointIndices)
+            geometry.addAttribute(Float4BufferAttribute(defaultValue: .zero, data: Array(repeating: simd_float4(1, 0, 0, 0), count: positions.count)), named: .jointWeights)
         }
         return geometry
     }

@@ -24,7 +24,7 @@ public final class PointGeometry: Geometry {
     public init(context: Context, data: [simd_float3] = [.zero]) {
         self.data = data
         super.init(context: context, primitiveType: .point)
-        addAttribute(pointBufferAttribute, for: .Position)
+        addAttribute(pointBufferAttribute, named: .position)
         pointBufferAttribute.data = data
     }
 }

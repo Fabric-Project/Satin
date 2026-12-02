@@ -31,6 +31,14 @@ public struct ShaderConfiguration {
         rendering.blending
     }
 
+    /// The fragment function that draws this shader's shadow when `ShadowAlpha` isn't opaque, named
+    /// after its fragment function: `basicColorFragment` gives `basicColorShadowFragment`.
+    public var shadowFragmentFunctionName: String {
+        let suffix = "Fragment"
+        let stem = fragmentFunctionName.hasSuffix(suffix) ? String(fragmentFunctionName.dropLast(suffix.count)) : fragmentFunctionName
+        return stem + "Shadow" + suffix
+    }
+
     public init(label: String = "",
                 vertexFunctionName: String = "",
                 fragmentFunctionName: String = "",
@@ -61,6 +69,7 @@ public struct ShaderConfiguration {
             libraryURL: libraryURL,
             pipelineURL: pipelineURL,
             vertexDescriptor: rendering.vertexDescriptor,
+            attributeBindings: rendering.attributeBindings,
             instancing: rendering.instancing,
             skinning: rendering.skinning,
             lighting: rendering.lighting,

@@ -164,7 +164,7 @@ final class StrokeTessellationTests: XCTestCase {
             var data = createStrokeGeometryData()
             defer { freeStrokeGeometryData(&data) }
             points.withUnsafeBufferPointer { buffer in
-                appendStrokeGeometryData(&data, buffer.baseAddress, Int32(buffer.count), false, 0.2, joinStyle, 2, 4, [0, 0, 1], 8, nil, 0, nil, 0)
+                appendStrokeGeometryData(&data, buffer.baseAddress, Int32(buffer.count), false, 0.2, joinStyle, 2, 4, [0, 0, 1], 8, nil, 0, nil, 0, nil, 0)
             }
             for vertexIndex in 0 ..< Int(data.vertexCount) {
                 let vertex = data.vertexData[vertexIndex]
@@ -252,7 +252,7 @@ final class StrokeTessellationTests: XCTestCase {
     private func append(_ points: [simd_float3], capStyle: Int32, to data: inout StrokeGeometryData) {
         points.withUnsafeBufferPointer { pointsBuffer in
             appendStrokeGeometryData(&data, pointsBuffer.baseAddress, Int32(pointsBuffer.count), false, 0.2,
-                                     2, capStyle, 4, [0, 0, 1], 8, nil, 0, nil, 0)
+                                     2, capStyle, 4, [0, 0, 1], 8, nil, 0, nil, 0, nil, 0)
         }
     }
 }

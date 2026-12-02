@@ -34,6 +34,8 @@ public enum FragmentBufferIndex: Int {
     case DirectShadowMatrices = 19
     /// A material's point sprite uniforms (`PointSpriteUniforms`).
     case PointSprite = 20
+    /// A material's shadow alpha uniforms (`ShadowAlphaUniforms`), for `ShadowAlpha.cutoff`.
+    case ShadowAlpha = 21
 }
 
 public enum FragmentTextureIndex: Int {

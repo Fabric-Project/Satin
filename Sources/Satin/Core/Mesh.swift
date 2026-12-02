@@ -32,11 +32,23 @@ public struct DrawLayout {
     public let receiveShadow: Bool
     /// The mesh draws points, so a material's point sprite applies (`SATIN_POINT_PRIMITIVE`).
     public let points: Bool
+    /// The geometry's attribute names and their slots (`Geometry.attributeBindings`): what a
+    /// pipeline's `Vertex` struct and `HAS_` macros are named after.
+    public let attributeBindings: ContiguousArray<AttributeBinding>
+    /// `attributeBindings`' custom names as one integer, 0 for none; pipeline lookups key by it.
+    public let attributeNamesID: Int
+    /// Where each attribute is: its buffer, offset, stride and format (`Geometry.attributeLocations`),
+    /// for a material whose shader reads attributes from their buffers itself.
+    public let attributeLocations: ContiguousArray<AttributeLocation>
 
     public init(vertexDescriptor: MTLVertexDescriptor, vertexLayoutID: Int, skinning: Bool, instancing: Bool, castShadow: Bool, receiveShadow: Bool,
-                points: Bool) {
+                points: Bool, attributeBindings: ContiguousArray<AttributeBinding>, attributeNamesID: Int,
+                attributeLocations: ContiguousArray<AttributeLocation>) {
         self.vertexDescriptor = vertexDescriptor
         self.vertexLayoutID = vertexLayoutID
+        self.attributeBindings = attributeBindings
+        self.attributeNamesID = attributeNamesID
+        self.attributeLocations = attributeLocations
         self.skinning = skinning
         self.instancing = instancing
         self.castShadow = castShadow
@@ -70,13 +82,16 @@ open class Mesh: Renderable {
            cachedDrawLayoutJointPalette === jointPalette,
            cachedDrawLayout.castShadow == castShadow,
            cachedDrawLayout.receiveShadow == receiveShadow,
-           cachedDrawLayout.points == (geometry.primitiveType == .point)
+           cachedDrawLayout.points == (geometry.primitiveType == .point),
+           cachedDrawLayout.attributeNamesID == geometry.attributeNamesID
         {
             return cachedDrawLayout
         }
 
         let drawLayout = DrawLayout(vertexDescriptor: vertexDescriptor, vertexLayoutID: geometry.vertexLayoutID, skinning: geometry.isSkinned, instancing: isInstanced,
-                                    castShadow: castShadow, receiveShadow: receiveShadow, points: geometry.primitiveType == .point)
+                                    castShadow: castShadow, receiveShadow: receiveShadow, points: geometry.primitiveType == .point,
+                                    attributeBindings: geometry.attributeBindings, attributeNamesID: geometry.attributeNamesID,
+                                    attributeLocations: geometry.attributeLocations)
         cachedDrawLayout = drawLayout
         cachedDrawLayoutGeometry = geometry
         cachedDrawLayoutJointPalette = jointPalette
@@ -184,9 +199,9 @@ open class Mesh: Renderable {
     /// their default, so the pipeline they compile first is the one this mesh draws with.
     /// Correctness never depends on it: every draw states its own `DrawLayout`.
     private func configureMaterials(for geometry: Geometry) {
-        material?.vertexDescriptor = geometry.vertexDescriptor
+        material?.setVertexLayout(of: geometry)
         for submesh in submeshes {
-            submesh.material?.vertexDescriptor = geometry.vertexDescriptor
+            submesh.material?.setVertexLayout(of: geometry)
         }
     }
 
@@ -198,7 +213,7 @@ open class Mesh: Renderable {
 
     open func setupMaterial() {
         guard let material else { return }
-        material.vertexDescriptor = geometry.vertexDescriptor
+        material.setVertexLayout(of: geometry)
         material.tessellationDescriptor = geometry.tessellationDescriptor
         material.setup()
 

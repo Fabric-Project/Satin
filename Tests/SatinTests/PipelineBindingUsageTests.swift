@@ -14,9 +14,9 @@ final class PipelineBindingUsageTests: XCTestCase {
 
     private func geometry() -> Geometry {
         let geometry = Geometry(context: context)
-        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: [[-1,-1,0], [3,-1,0], [-1,3,0]]), for: .Position)
-        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: Array(repeating: [0,0,1], count: 3)), for: .Normal)
-        geometry.addAttribute(Float2BufferAttribute(defaultValue: .zero, data: [[0,0], [2,0], [0,2]]), for: .Texcoord)
+        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: [[-1,-1,0], [3,-1,0], [-1,3,0]]), named: .position)
+        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: Array(repeating: [0,0,1], count: 3)), named: .normal)
+        geometry.addAttribute(Float2BufferAttribute(defaultValue: .zero, data: [[0,0], [2,0], [0,2]]), named: .texcoord)
         return geometry
     }
 
@@ -228,7 +228,7 @@ final class PipelineBindingUsageTests: XCTestCase {
         material.set("Threshold", Float(0.5))
         let mesh = Mesh(context: context, geometry: geometry(), material: material)
         // Match the base configuration to exercise the base override, then use a layout variant.
-        material.vertexDescriptor = mesh.geometry.vertexDescriptor
+        material.setVertexLayout(of: mesh.geometry)
         material.castShadow = true
         let queue = try XCTUnwrap(device.makeCommandQueue())
         var depths: [Float] = []
@@ -264,7 +264,7 @@ final class PipelineBindingUsageTests: XCTestCase {
             XCTAssertEqual(commandBuffer.status, .completed)
             depths.append((readback.contents() + 16 * 256 + 16 * 4).load(as: Float.self))
             // The next operation uses a different layout/context key while keeping the override.
-            material.vertexDescriptor = MTLVertexDescriptor()
+            material.setVertexLayout(of: Geometry(context: context))
         }
         XCTAssertEqual(depths[0], 0, accuracy: 0.001, "transparent texels must not cast a square")
         XCTAssertEqual(depths[1], 0.5, accuracy: 0.001, "opaque texels must still write shadow depth")
@@ -280,7 +280,9 @@ final class PipelineBindingUsageTests: XCTestCase {
         // Instancing the material isn't configured for: a layout variant, not the shader's own pipeline.
         let variantLayout = DrawLayout(vertexDescriptor: own.vertexDescriptor, vertexLayoutID: own.vertexLayoutID,
                                        skinning: own.skinning, instancing: !shader.renderingConfiguration.instancing,
-                                       castShadow: own.castShadow, receiveShadow: own.receiveShadow, points: own.points)
+                                       castShadow: own.castShadow, receiveShadow: own.receiveShadow, points: own.points,
+                                       attributeBindings: own.attributeBindings, attributeNamesID: own.attributeNamesID,
+                                       attributeLocations: own.attributeLocations)
         let ownPipeline = try XCTUnwrap(shader.getPipeline(renderContext: context, shadow: false, layout: own))
 
         let compiled = try XCTUnwrap(shader.getPipeline(renderContext: context, shadow: false, layout: variantLayout))

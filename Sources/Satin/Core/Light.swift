@@ -15,6 +15,18 @@ public class Light: Object {
 
     var shadowIndex: Int = -1
     var projectorIndex: Int = -1
+
+    /// Set while this pass collected the light hidden, itself or under a hidden parent: it keeps its
+    /// slot, dark, and draws no shadow, so the light and shadow counts materials compile for follow
+    /// the lights in the scene, not which are seen, and showing or hiding one compiles nothing.
+    var keptHidden = false
+
+    /// The data uploaded for the light this pass: dark while it is kept hidden.
+    var collectedData: LightData {
+        var value = data
+        if keptHidden { value.color = .zero }
+        return value
+    }
     
     public var color: simd_float3 = .zero {
         didSet {

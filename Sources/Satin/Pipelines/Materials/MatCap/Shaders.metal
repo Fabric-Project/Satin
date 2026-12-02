@@ -44,18 +44,35 @@ vertex MatCapVertexData matCapVertex(
     return out;
 }
 
+inline float4 matCapColorOf(MatCapVertexData in, constant MatCapUniforms &uniforms, texture2d<float> tex, sampler texSampler) {
+    const float3 r = reflect(in.eye, normalize(in.normal));
+    const float m = 2.0 * sqrt(pow(r.x, 2.0) + pow(r.y, 2.0) + pow(r.z + 1.0, 2.0));
+    const float2 uv = applyTextureTransform(r.xy / m + 0.5, uniforms.textureTransform);
+#if defined(HAS_COLOR)
+    return uniforms.color * in.color * tex.sample(texSampler, uv);
+#else
+    return uniforms.color * tex.sample(texSampler, uv);
+#endif
+}
+
 fragment half4 matCapFragment(
     MatCapVertexData in [[stage_in]],
     constant MatCapUniforms &uniforms [[buffer(FragmentBufferMaterialUniforms)]],
     texture2d<float> tex [[texture(FragmentTextureCustom0)]],
     sampler texSampler [[sampler(FragmentSamplerCustom0)]]
-    SATIN_POINT_SPRITE_FRAGMENT_DATA) {
-    const float3 r = reflect(in.eye, normalize(in.normal));
-    const float m = 2.0 * sqrt(pow(r.x, 2.0) + pow(r.y, 2.0) + pow(r.z + 1.0, 2.0));
-    const float2 uv = applyTextureTransform(r.xy / m + 0.5, uniforms.textureTransform);
-#if defined(HAS_COLOR)
-    return half4(SATIN_POINT_SPRITE(uniforms.color * in.color * tex.sample(texSampler, uv)));
-#else
-    return half4(SATIN_POINT_SPRITE(uniforms.color * tex.sample(texSampler, uv)));
-#endif
+    SATIN_POINT_SPRITE_FRAGMENT_DATA
+    SATIN_SHADOW_ALPHA_FRAGMENT_DATA) {
+    const float4 color = SATIN_POINT_SPRITE(matCapColorOf(in, uniforms, tex, texSampler));
+    SATIN_ALPHA_CUTOFF(color.a);
+    return half4(color);
+}
+
+fragment void matCapShadowFragment(
+    MatCapVertexData in [[stage_in]],
+    constant MatCapUniforms &uniforms [[buffer(FragmentBufferMaterialUniforms)]],
+    texture2d<float> tex [[texture(FragmentTextureCustom0)]],
+    sampler texSampler [[sampler(FragmentSamplerCustom0)]]
+    SATIN_POINT_SPRITE_FRAGMENT_DATA
+    SATIN_SHADOW_ALPHA_FRAGMENT_DATA) {
+    SATIN_SHADOW_ALPHA(SATIN_POINT_SPRITE(matCapColorOf(in, uniforms, tex, texSampler)).a, in.position);
 }

@@ -19,14 +19,22 @@ import Foundation
 final class SceneTraversal {
     /// Collect an already-updated scene without running its hooks a second time.
     func collect(scene: Object, into collection: RenderCollection) {
-        guard scene.visible else { return }
+        let sceneIndex = scene.sceneIndex
+        guard scene.visible else {
+            collectHiddenLights(of: scene, sceneIndex, in: 0 ..< sceneIndex.entries.count, into: collection)
+            return
+        }
         collection.collect(object: scene, renderable: scene as? Renderable,
                            light: scene as? Light, environment: scene as? IBLEnvironment)
-        let entries = scene.sceneIndex.entries
+        let entries = sceneIndex.entries
         var index = 0
         while index < entries.count {
             let entry = entries[index]
-            guard entry.object.visible else { index = entry.subtreeEnd; continue }
+            guard entry.object.visible else {
+                collectHiddenLights(sceneIndex, in: index ..< entry.subtreeEnd, into: collection)
+                index = entry.subtreeEnd
+                continue
+            }
             collection.collect(object: entry.object, renderable: entry.renderable,
                                light: entry.light, environment: entry.environment)
             index += 1
@@ -50,7 +58,11 @@ final class SceneTraversal {
             return
         }
 
-        guard scene.visible else { return }
+        let sceneIndex = scene.sceneIndex
+        guard scene.visible else {
+            collectHiddenLights(of: scene, sceneIndex, in: 0 ..< sceneIndex.entries.count, into: collection)
+            return
+        }
 
         collection.collect(
             object: scene,
@@ -59,7 +71,7 @@ final class SceneTraversal {
             environment: scene as? IBLEnvironment
         )
 
-        let entries = scene.sceneIndex.entries
+        let entries = sceneIndex.entries
         if entryCallVisible.count < entries.count {
             entryCallVisible.append(contentsOf: repeatElement(false, count: entries.count - entryCallVisible.count))
         }
@@ -89,8 +101,55 @@ final class SceneTraversal {
                 )
                 entryIndex += 1
             } else {
+                collectHiddenLights(sceneIndex, in: entryIndex ..< entry.subtreeEnd, into: collection)
                 entryIndex = entry.subtreeEnd
             }
+        }
+    }
+
+    // MARK: - Hidden Lights
+
+    /// Keeps the slots of the lights in `sceneIndex.entries[range]`, a hidden subtree, in the order
+    /// a visible one would be collected: see `Light.keptHidden`. Found through the index's light
+    /// entries, so a hidden subtree without lights costs a search, not a walk.
+    private func collectHiddenLights(_ sceneIndex: SceneIndex, in range: Range<Int>, into collection: RenderCollection) {
+        let lightEntries = sceneIndex.lightEntryIndices
+        var low = 0
+        var high = lightEntries.count
+        while low < high {
+            let middle = (low + high) / 2
+            if lightEntries[middle] < range.lowerBound { low = middle + 1 } else { high = middle }
+        }
+        while low < lightEntries.count, lightEntries[low] < range.upperBound {
+            if let light = sceneIndex.entries[lightEntries[low]].light {
+                collection.collectHidden(light: light)
+            }
+            low += 1
+        }
+    }
+
+    /// The same for a hidden scene: its root, when it is a light, then everything in it.
+    private func collectHiddenLights(of scene: Object, _ sceneIndex: SceneIndex, in range: Range<Int>, into collection: RenderCollection) {
+        if let light = scene as? Light { collection.collectHidden(light: light) }
+        collectHiddenLights(sceneIndex, in: range, into: collection)
+    }
+
+    /// The same for a hidden object the recursive traversal reached: its lights, in preorder. Rare,
+    /// as it runs only once an `update()` changed the structure mid-pass.
+    private func collectHiddenLights(under object: Object, into collection: RenderCollection) {
+        if let light = object as? Light { collection.collectHidden(light: light) }
+        var path: Set<ObjectIdentifier> = [ObjectIdentifier(object)]
+        collectHiddenLights(childrenOf: object, path: &path, into: collection)
+    }
+
+    private func collectHiddenLights(childrenOf object: Object, path: inout Set<ObjectIdentifier>, into collection: RenderCollection) {
+        for child in object.children {
+            let childIdentifier = ObjectIdentifier(child)
+            guard !path.contains(childIdentifier) else { continue }
+            if let light = child as? Light { collection.collectHidden(light: light) }
+            path.insert(childIdentifier)
+            collectHiddenLights(childrenOf: child, path: &path, into: collection)
+            path.remove(childIdentifier)
         }
     }
 
@@ -106,7 +165,10 @@ final class SceneTraversal {
 
     /// Everything after an object's `update()`: collects it if visible and visits its current children.
     private func finishUpdatedNode(_ object: Object, visible: Bool, into collection: RenderCollection) {
-        guard object.visible, visible else { return }
+        guard object.visible, visible else {
+            collectHiddenLights(under: object, into: collection)
+            return
+        }
 
         collection.collect(
             object: object,

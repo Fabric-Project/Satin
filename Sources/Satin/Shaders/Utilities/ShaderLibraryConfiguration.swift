@@ -18,6 +18,9 @@ public struct ShaderLibraryConfiguration {
     var pipelineURL: URL?
 
     var vertexDescriptor: MTLVertexDescriptor
+    /// Names the generated `Vertex` struct's fields. Not compared: the custom names it adds are in
+    /// `defines` (`SATIN_BUFFER_<NAME>`), and canonical names follow from the descriptor.
+    var attributeBindings = ContiguousArray<AttributeBinding>()
 
     // Instancing
     var instancing: Bool

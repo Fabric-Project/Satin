@@ -56,6 +56,8 @@ final class RecordedLightOccurrence: Light {
         intensity = light.intensity
         localMatrix = light.worldMatrix
         castShadow = light.castShadow
+        // A hidden light records as it draws: dark, its shadow kept but not drawn.
+        keptHidden = light.keptHidden
         if light.castShadow && light.shadow.enabled {
             let source = light.shadow
             let captured = try RecordedShadow(source, context: light.context)

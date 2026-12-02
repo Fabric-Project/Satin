@@ -170,6 +170,9 @@ open class Shader {
         let castShadow: Bool
         let receiveShadow: Bool
         let points: Bool
+        /// The draw's custom attribute names, interned: two names in one slot share a vertex layout
+        /// but not a `Vertex` struct.
+        let attributeNamesID: Int
     }
 
     /// Pipelines for meshes drawn with a vertex layout, skinning, instancing or shadow settings
@@ -411,13 +414,10 @@ open class Shader {
         }
     }
 
+    /// Set with the rest of `renderingConfiguration`, by the material, so it always comes with
+    /// its attributes' names.
     public var vertexDescriptor: MTLVertexDescriptor {
-        get {
-            renderingConfiguration.vertexDescriptor
-        }
-        set {
-            renderingConfiguration.vertexDescriptor = newValue
-        }
+        renderingConfiguration.vertexDescriptor
     }
 
     public var vertexFunctionName: String {
@@ -681,6 +681,7 @@ open class Shader {
               || castShadow != renderingConfiguration.castShadow
               || receiveShadow != renderingConfiguration.receiveShadow
               || layout.points != renderingConfiguration.points
+              || layout.attributeNamesID != renderingConfiguration.attributeNamesID
               || layout.vertexLayoutID != configuredVertexLayout.layoutID(for: renderingConfiguration.vertexDescriptor)
         else { return getPipeline(renderContext: renderContext, shadow: shadow) }
 
@@ -692,7 +693,8 @@ open class Shader {
             instancing: layout.instancing,
             castShadow: castShadow,
             receiveShadow: receiveShadow,
-            points: layout.points
+            points: layout.points,
+            attributeNamesID: layout.attributeNamesID
         )
         var existingVariantIndex: Int?
         for index in layoutVariantKeys.indices where layoutVariantKeys[index] == key {
@@ -712,6 +714,8 @@ open class Shader {
         variantConfiguration.rendering.receiveShadow = receiveShadow
         variantConfiguration.rendering.points = layout.points
         variantConfiguration.rendering.vertexDescriptor = layout.vertexDescriptor
+        variantConfiguration.rendering.attributeBindings = layout.attributeBindings
+        variantConfiguration.rendering.attributeNamesID = layout.attributeNamesID
         let savedConfiguration = configuration
         configuration = variantConfiguration
         defer { configuration = savedConfiguration }
