@@ -298,7 +298,7 @@ open class Mesh: Renderable {
     /// Records this mesh's draws with `instanceCount` instances: for each submesh drawn in this
     /// pass, or for itself, its material, vertex uniforms, then its geometry's `draw(in:)` (over the
     /// submesh's indices for a submesh). Nothing to draw records nothing.
-    func drawMesh(in context: RenderableDrawContext, instanceCount: Int) throws {
+    func drawMesh(in context: RenderableDrawContext, instanceCount: Int, indirectArguments: ContiguousArray<(buffer: MTLBuffer, offset: Int)> = []) throws {
         // Read once for the whole draw: a class property read is a checked access each time.
         let geometry = self.geometry
         guard instanceCount > 0, geometry.hasVertexBuffers else { return }
@@ -306,18 +306,18 @@ open class Mesh: Renderable {
         // The material may be shared with meshes of another layout: pick the pipeline for ours.
         let layout = drawLayout
         if !submeshes.isEmpty {
-            for submesh in submeshes where submesh.visible {
+            for (index, submesh) in submeshes.enumerated() where submesh.visible {
                 guard let submeshMaterial = submesh.material,
                       materialMatchesCurrentPass(submeshMaterial, in: context)
                 else { continue }
                 try submeshMaterial.draw(in: context.materialContext(layout: layout))
                 try recordVertexUniforms(in: context, for: submeshMaterial)
-                try geometry.draw(in: context.geometryContext(instanceCount: instanceCount, indexBufferOffset: submesh.indexBufferOffset, elements: submesh.geometry))
+                try geometry.draw(in: context.geometryContext(instanceCount: instanceCount, indexBufferOffset: submesh.indexBufferOffset, elements: submesh.geometry, indirectArguments: indirectArguments.isEmpty ? nil : indirectArguments[index]))
             }
         } else if let material, materialMatchesCurrentPass(material, in: context) {
             try material.draw(in: context.materialContext(layout: layout))
             try recordVertexUniforms(in: context, for: material)
-            try geometry.draw(in: context.geometryContext(instanceCount: instanceCount))
+            try geometry.draw(in: context.geometryContext(instanceCount: instanceCount, indirectArguments: indirectArguments.first))
         }
     }
 

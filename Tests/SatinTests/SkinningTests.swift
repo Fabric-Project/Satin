@@ -133,7 +133,7 @@ final class SkinningTests: XCTestCase {
                 let points = try! Points(attributes: [
                     (.position, try! PublishedAttribute.publishing(quad, scalar: .float32, components: 3, allocator: allocator)),
                     (.previousPosition, try! PublishedAttribute.publishing(previous, scalar: .float32, components: 3, allocator: allocator)),
-                ], topology: .implicit, bounds: .unknown)
+                ], bounds: .unknown)
                 XCTAssertEqual(AttributeBindings.bindings(for: points).map(\.index), [.Position, .PreviousPosition])
                 let mesh = Mesh(context: context, label: "Quad", geometry: Geometry(context: context, points: points, primitiveType: .triangle),
                                 material: VelocityMaterial(context: context))

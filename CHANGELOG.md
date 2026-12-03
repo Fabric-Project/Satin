@@ -1,5 +1,9 @@
 # Satin 2.0 Changelog
 
+## Polyhedra
+
+- `PolyhedronGeometry` draws flat-faced solids: the five Platonic solids (`PolyhedronShape.tetrahedron`, `.cube`, `.octahedron`, `.dodecahedron`, `.icosahedron`), every corner on a sphere of `radius`, and n-sided `.prism`, `.antiprism`, `.pyramid` and `.bipyramid` (3–256 sides), rings at `radius` and `height` along y. With `flatFaces`, the default, every face has its own corners, its normal and texture coordinates laid out in its plane; without, each corner is one vertex with its faces' averaged normal and spherical texture coordinates, so the vertices are the corners and the uint32 indices the real faces. Built in Swift; no SatinCore generator.
+
 ## Shadows shaped by alpha
 
 - Hiding a light compiles nothing. A hidden light, itself or under a hidden parent, keeps its place among the scene's lights, uploaded dark with its shadow's slot kept at strength 0 and its map not drawn, so the light and shadow counts materials compile for follow the lights in the scene, not which are seen. Only adding or removing a light, or turning its shadow on or off, compiles again. A light hidden before its shadow ever drew still gets a map, so its slot binds one.

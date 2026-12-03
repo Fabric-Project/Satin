@@ -16,6 +16,8 @@ open class BufferAttribute: VertexAttribute, Codable {
     var observerCount: Int { observers.count }
     public var needsUpdate: Bool = true
     public var buffer: MTLBuffer?
+    /// Counts changes to the data, so a copy of it can tell whether it is current.
+    public internal(set) var revision: UInt64 = 0
 
     open var length: Int { count * stride }
 
@@ -70,6 +72,7 @@ open class GenericBufferAttribute<T: Codable>: BufferAttribute {
     public var data: [ValueType] {
         didSet {
             needsUpdate = true
+            revision &+= 1
             observers.notifyVertexDataChanged()
         }
     }

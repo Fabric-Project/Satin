@@ -38,6 +38,8 @@ public class InterleavedBuffer: Equatable {
 
     public var needsUpdate: Bool = true
     public var buffer: MTLBuffer?
+    /// Counts changes to the data, so a copy of it can tell whether it is current.
+    public private(set) var revision: UInt64 = 0
 
     /// The geometries using this buffer; see `GeometryBufferObserver`.
     var observers = GeometryBufferObservers()
@@ -59,6 +61,7 @@ public class InterleavedBuffer: Equatable {
         self.source = source
         self.data = data
         needsUpdate = true
+        revision &+= 1
         observers.notifyVertexDataChanged()
     }
 

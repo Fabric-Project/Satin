@@ -13,7 +13,14 @@ import SatinCore
 /// Tessellates published points into stroke ribbons on the GPU, with no readback, as a best-effort
 /// match for `StrokeGeometry`: joins, caps, dots, trim, dashes, layering, texture modes and bent normals.
 ///
-/// Ten passes in one compute encoder:
+/// Fifteen passes in one compute encoder. First, the strokes:
+/// - **Stroke bounds**, one thread per point: whether a stroke starts or ends there (`.strokeStart`).
+/// - **Measure blocks, sums and carries** (as below): each point's stroke's first and last point.
+/// - **Stroke records**, one thread per point: its stroke's first point, count and closing, so every
+///   later pass finds its stroke directly. A stroke of four or more points whose last has its first's
+///   exact position is closed, and leaves that repeat out.
+///
+/// Then the ribbons:
 /// 1. **Measure segments**, one thread per point: the length of the segment reaching it, and whether
 ///    a run of points at one place starts or ends there.
 /// 2. **Measure blocks**, 256 points per threadgroup: running sums of those lengths, and the latest
@@ -51,6 +58,7 @@ public enum GPUStrokeTessellation {
     public static let functionNames = [
         "measureSegmentsKernel", "scanMeasureBlocksKernel", "scanMeasureSumsKernel", "measureCarriesKernel", "measureFinishKernel",
         "offsetStrokeKernel", "countStrokeKernel", "scanStrokeBlocksKernel", "scanStrokeSumsKernel", "emitStrokeKernel",
+        "strokeBoundsKernel", "strokeRecordsKernel",
     ]
 
     /// Points per threadgroup in the block scans; the kernels' must match.
@@ -67,6 +75,8 @@ public enum GPUStrokeTessellation {
         let scanBlocks: MTLComputePipelineState
         let scanSums: MTLComputePipelineState
         let emit: MTLComputePipelineState
+        let strokeBounds: MTLComputePipelineState
+        let strokeRecords: MTLComputePipelineState
 
         /// The pipelines of `functionNames`, in that order; nil for another number, or a device that
         /// can't run a block of either scan in one threadgroup.
@@ -85,6 +95,8 @@ public enum GPUStrokeTessellation {
             scanBlocks = pipelines[7]
             scanSums = pipelines[8]
             emit = pipelines[9]
+            strokeBounds = pipelines[10]
+            strokeRecords = pipelines[11]
         }
     }
 
@@ -101,7 +113,7 @@ public enum GPUStrokeTessellation {
     }
 
     public struct Options: Equatable {
-        /// Closes every strip whatever its own flag.
+        /// Closes every stroke, not only those whose last point repeats their first.
         public var closesAll: Bool
         /// 0 to 1: tilts normals toward each edge so a flat ribbon lights like a tube.
         public var bend: Float
@@ -148,13 +160,11 @@ public enum GPUStrokeTessellation {
     public enum TessellationError: Error, Equatable {
         /// Positions must be float32 with three or more components; colors float32 with four;
         /// sizes float32 with one; normals float32 with three; rotations float32 with four; each at
-        /// 4-byte-aligned offsets and strides.
+        /// 4-byte-aligned offsets and strides. Stroke starts must be uint8, at any offset and stride.
         case unsupportedLayout(AttributeName)
         /// The ribbons could need more than `maximumVertexCount(device:)` vertices: fewer points, round
         /// segments or dashes per segment draw them.
         case tooManyVertices(Int)
-        /// An index list has no line order to follow, so only implicit points and strips are stroked.
-        case unsupportedTopology
     }
 
     /// The bytes each vertex reserves: position, normal and color float4s and a float2 texcoord.
@@ -289,18 +299,19 @@ public enum GPUStrokeTessellation {
         var orientation: UInt32
         var orientationStride: UInt32
         var orientationOffset: UInt32
+        var hasStrokeStarts: UInt32
+        var strokeStartStride: UInt32
+        var strokeStartOffset: UInt32
+        var reserved: UInt32 = 0
         var up: simd_float4
     }
 
-    private struct Strip {
-        var start: UInt32
-        var count: UInt32
-        var closed: UInt32
-        var reserved: UInt32 = 0
-    }
+    /// Bytes in one stroke record: start, count, closed and a reserved UInt32 (`StrokeStrip`).
+    private static let strokeRecordLength = 4 * MemoryLayout<UInt32>.stride
 
     /// Encodes the ribbons for `points` into `commandBuffer` and returns them, or nil when there is
-    /// nothing to draw. Points' strips are kept; points without strips are one strip. Each point's
+    /// nothing to draw. Strokes start at the first point and wherever `.strokeStart` is nonzero (see
+    /// `Points.strokeRanges(closesAll:)`, which the CPU path follows). Each point's
     /// `.size`, when present, multiplies the width, and its `.color` colors it, blending along each
     /// segment. Its `.normal`, or else its `.rotation` turning `style.up`, is the way its ribbon faces:
     /// each segment twists from its first point's facing to its next's, so ribbons twist and flutter
@@ -327,26 +338,13 @@ public enum GPUStrokeTessellation {
         let rotation = normal == nil ? points.attribute(.rotation) : nil
         if let rotation { try check(rotation.layout, minimumComponents: 4, key: .rotation) }
         let orientation = normal ?? rotation
+        let strokeStart = points.attribute(.strokeStart)
+        if let strokeStart, strokeStart.layout.scalar != .uint8 { throw TessellationError.unsupportedLayout(.strokeStart) }
 
-        var strips: [Strip]
-        var gpuStrips: GPUPointStrips?
-        switch points.topology {
-            case let .strips(given):
-                strips = given.filter { !$0.range.isEmpty }.map {
-                    Strip(start: UInt32($0.range.lowerBound), count: UInt32($0.range.count), closed: options.closesAll || $0.closed ? 1 : 0)
-                }
-            case .implicit:
-                strips = [Strip(start: 0, count: UInt32(pointCount), closed: options.closesAll ? 1 : 0)]
-            case let .gpuStrips(given):
-                gpuStrips = given
-                strips = []
-            case .indexed:
-                throw TessellationError.unsupportedTopology
-        }
-        let stripCount = gpuStrips?.count ?? strips.count
-        guard stripCount > 0 else { return nil }
-
-        let capacityTriangles = maximumTriangles(pointCount: pointCount, stripCount: stripCount, style: style, options: options)
+        // Every point has a record, its stroke's, so the passes find a point's stroke without a search;
+        // measures are kept at the stroke's first point. Capacity is for the strokes there could be.
+        let stripCount = pointCount
+        let capacityTriangles = maximumTriangles(pointCount: pointCount, stripCount: points.strokeCapacity, style: style, options: options)
         let vertexCapacity = capacityTriangles * 3
         guard vertexCapacity <= maximumVertexCount(device: allocator.device) else { throw TessellationError.tooManyVertices(vertexCapacity) }
         let blockCount = (pointCount + scanBlockSize - 1) / scanBlockSize
@@ -375,6 +373,7 @@ public enum GPUStrokeTessellation {
         let runStarts = try allocator.makeBuffer(length: pointCount * uintStride, memoryClass: .gpuOnly, label: "Stroke Run Starts")
         let runEnds = try allocator.makeBuffer(length: pointCount * uintStride, memoryClass: .gpuOnly, label: "Stroke Run Ends")
         let measureBlocks = try allocator.makeBuffer(length: blockCount * 4 * uintStride, memoryClass: .gpuOnly, label: "Stroke Measure Blocks")
+        let strokeRecords = try allocator.makeBuffer(length: pointCount * strokeRecordLength, memoryClass: .gpuOnly, label: "Stroke Records")
 
         let bendAngle = options.bend * .pi / 2
         var uniforms = Uniforms(pointCount: UInt32(pointCount),
@@ -413,6 +412,9 @@ public enum GPUStrokeTessellation {
                                 orientation: normal != nil ? 1 : (rotation != nil ? 2 : 0),
                                 orientationStride: UInt32(orientation?.layout.byteStride ?? 0),
                                 orientationOffset: UInt32(orientation?.layout.byteOffset ?? 0),
+                                hasStrokeStarts: strokeStart == nil ? 0 : 1,
+                                strokeStartStride: UInt32(strokeStart?.layout.byteStride ?? 0),
+                                strokeStartOffset: UInt32(strokeStart?.layout.byteOffset ?? 0),
                                 up: simd_make_float4(style.up, 0))
 
         guard let encoder = commandBuffer.makeComputeCommandEncoder() else { return nil }
@@ -421,18 +423,7 @@ public enum GPUStrokeTessellation {
         // Unused inputs are bound to the positions, which the kernels never read as them.
         encoder.setBuffer(color?.buffer ?? position.buffer, offset: 0, index: 1)
         encoder.setBuffer(size?.buffer ?? position.buffer, offset: 0, index: 2)
-        let stripLength = strips.count * MemoryLayout<Strip>.stride
-        if let gpuStrips {
-            encoder.setBuffer(gpuStrips.records, offset: 0, index: 3)
-        } else if stripLength <= 4096 {
-            encoder.setBytes(&strips, length: stripLength, index: 3)
-        } else {
-            let stripBuffer = try allocator.makeBuffer(length: stripLength, memoryClass: .cpuWrites, label: "Stroke Strips")
-            strips.withUnsafeBytes { bytes in
-                if let baseAddress = bytes.baseAddress { stripBuffer.contents().copyMemory(from: baseAddress, byteCount: stripLength) }
-            }
-            encoder.setBuffer(stripBuffer, offset: 0, index: 3)
-        }
+        encoder.setBuffer(strokeRecords, offset: 0, index: 3)
         encoder.setBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 4)
         encoder.setBuffer(positions, offset: 0, index: 5)
         encoder.setBuffer(normals, offset: 0, index: 6)
@@ -458,6 +449,7 @@ public enum GPUStrokeTessellation {
             encoder.setBuffer(position.buffer, offset: 0, index: 22)
         }
         encoder.setBuffer(orientation?.buffer ?? position.buffer, offset: 0, index: 23)
+        encoder.setBuffer(strokeStart?.buffer ?? position.buffer, offset: 0, index: 24)
 
         // A serial encoder runs the passes in order, each seeing the last one's writes.
         func dispatch(_ pipeline: MTLComputePipelineState, threads: Int) {
@@ -470,6 +462,12 @@ public enum GPUStrokeTessellation {
             encoder.dispatchThreadgroups(MTLSize(width: blockCount, height: 1, depth: 1),
                                          threadsPerThreadgroup: MTLSize(width: scanBlockSize, height: 1, depth: 1))
         }
+        // The strokes, through the measure scans, which the ribbons' measuring then reuses.
+        dispatch(pipelines.strokeBounds, threads: pointCount)
+        dispatchBlocks(pipelines.measureBlocks)
+        dispatch(pipelines.measureSums, threads: 1)
+        dispatch(pipelines.measureCarries, threads: pointCount)
+        dispatch(pipelines.strokeRecords, threads: pointCount)
         dispatch(pipelines.measureSegments, threads: pointCount)
         dispatchBlocks(pipelines.measureBlocks)
         dispatch(pipelines.measureSums, threads: 1)
@@ -502,7 +500,7 @@ public enum GPUStrokeTessellation {
             (.color, PublishedAttribute(adopting: colors,
                                         layout: AttributeLayout(scalar: .float32, components: 4, byteOffset: 0, byteStride: float4Stride),
                                         count: vertexCapacity)),
-        ], topology: .implicit, bounds: bounds, drawArguments: try PointsDrawArguments(buffer: drawArguments, offset: 0))
+        ], bounds: bounds, drawArguments: try PointsDrawArguments(buffer: drawArguments, offset: 0))
     }
 
     private static func check(_ layout: AttributeLayout, minimumComponents: Int, key: AttributeName) throws {
@@ -556,6 +554,10 @@ public enum GPUStrokeTessellation {
         uint orientation;
         uint orientationStride;
         uint orientationOffset;
+        uint hasStrokeStarts;
+        uint strokeStartStride;
+        uint strokeStartOffset;
+        uint reserved;
         float4 up;
     };
 
@@ -755,20 +757,68 @@ public enum GPUStrokeTessellation {
         return u.hasGPUCount != 0 ? min(gpuCount[0], u.pointCount) : u.pointCount;
     }
 
-    // The strip holding point `id`, cut short at the last valid point, in `strip`; returns its index,
-    // or u.stripCount when none holds it.
+    // The stroke holding point `id`, cut short at the last valid point, in `strip`; returns the index
+    // its measures are kept at, its first point's, or u.stripCount when none holds it. Every point's
+    // record is its stroke's (`strokeRecordsKernel`).
     static uint stripOf(uint id, constant StrokeStrip *strips, constant StrokeUniforms &u, uint active, thread StrokeStrip &strip) {
-        uint low = 0;
-        uint high = u.stripCount;
-        while (low + 1 < high) {
-            const uint middle = (low + high) / 2;
-            if (strips[middle].start <= id) { low = middle; } else { high = middle; }
-        }
-        strip = strips[low];
+        strip = strips[id];
         strip.closed = strip.closed != 0 || u.closesAll != 0;
         const uint end = min(strip.start + strip.count, active);
         strip.count = end > strip.start ? end - strip.start : 0;
-        return id >= strip.start && id < strip.start + strip.count ? low : u.stripCount;
+        return id >= strip.start && id < strip.start + strip.count ? strip.start : u.stripCount;
+    }
+
+    // Whether a stroke starts at point `id`: the first point, a point past the valid ones (each its
+    // own empty stroke), or one whose stroke start is nonzero.
+    static bool startsStroke(uint id, device const uchar *strokeStartData, constant StrokeUniforms &u, uint active) {
+        if (id == 0 || id >= active) { return true; }
+        return u.hasStrokeStarts != 0 && strokeStartData[u.strokeStartOffset + id * u.strokeStartStride] != 0;
+    }
+
+    // Strokes are found as the measure scans find runs: per point, its index where a stroke starts and,
+    // indexed back to front, its reversed index where one ends, with no lengths. The measure scans then
+    // carry the latest of each to every point.
+    kernel void strokeBoundsKernel(constant StrokeUniforms &u [[buffer(4)]],
+                                   device float *prefix [[buffer(18)]],
+                                   device uint *runStarts [[buffer(19)]],
+                                   device uint *runEnds [[buffer(20)]],
+                                   device const uint *gpuCount [[buffer(22)]],
+                                   device const uchar *strokeStartData [[buffer(24)]],
+                                   uint id [[thread_position_in_grid]]) {
+        if (id >= u.pointCount) { return; }
+        const uint active = activePointCount(u, gpuCount);
+        const uint reversed = u.pointCount - 1 - id;
+        prefix[id] = 0.0;
+        runStarts[id] = startsStroke(id, strokeStartData, u, active) ? id : 0;
+        const bool ends = id + 1 == u.pointCount || startsStroke(id + 1, strokeStartData, u, active);
+        runEnds[reversed] = ends ? reversed : 0;
+    }
+
+    // Each point's record: its stroke's first point and count, and whether it closes. A stroke of four
+    // or more points whose last has its first's exact position closes, and leaves that repeat out;
+    // the repeat is then in no stroke.
+    kernel void strokeRecordsKernel(device const uchar *positionData [[buffer(0)]],
+                                    device StrokeStrip *records [[buffer(3)]],
+                                    constant StrokeUniforms &u [[buffer(4)]],
+                                    device const uint *runStarts [[buffer(19)]],
+                                    device const uint *runEnds [[buffer(20)]],
+                                    device const uint *gpuCount [[buffer(22)]],
+                                    uint id [[thread_position_in_grid]]) {
+        if (id >= u.pointCount) { return; }
+        if (id >= activePointCount(u, gpuCount)) {
+            records[id] = StrokeStrip { id, 0, 0, 0 };
+            return;
+        }
+        const uint lastReversed = u.pointCount - 1;
+        const uint start = runStarts[id];
+        const uint last = lastReversed - runEnds[lastReversed - id];
+        uint count = last - start + 1;
+        uint closed = 0;
+        if (count >= 4 && all(as_type<uint3>(rawPosition(positionData, u, start)) == as_type<uint3>(rawPosition(positionData, u, last)))) {
+            count -= 1;
+            closed = 1;
+        }
+        records[id] = StrokeStrip { start, count, closed, 0 };
     }
 
     // One block of the measure scans: its segment lengths summed, and the latest run start and run
@@ -949,7 +999,9 @@ public enum GPUStrokeTessellation {
         if (id != 0) { return; }
         float walked = 0.0;
         for (uint stripIndex = 0; stripIndex < u.stripCount; stripIndex++) {
-            // Empty GPU-authored strips have no last point to write their measure.
+            // Every point has its stroke's record; a stroke's measures are kept at its first point.
+            if (strips[stripIndex].start != stripIndex) { continue; }
+            // Empty strokes, past the valid points, have no last point to write their measure.
             if (strips[stripIndex].count == 0 || strips[stripIndex].start >= activePointCount(u, gpuCount)) {
                 stripMeasures[stripIndex].x = 0.0;
             }

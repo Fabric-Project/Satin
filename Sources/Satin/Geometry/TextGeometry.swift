@@ -144,4 +144,8 @@ public final class TextGeometry: Geometry {
         updateGeometryData()
         super.update()
     }
+
+    override public func prepareVertexData() {
+        updateGeometryData()
+    }
 }

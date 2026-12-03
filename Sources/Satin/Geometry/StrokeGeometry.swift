@@ -98,13 +98,11 @@ public struct Stroke: Equatable {
 }
 
 public extension Stroke {
-    /// One stroke per strip of `points` (one for points without strips), in `style`, closed where the
-    /// strip is or `closesAll`. Each point's `.size` multiplies the width and its `.color` colors it.
-    /// Its `.normal`, or else its `.rotation` turning `style.up`, is the way its ribbon faces.
-    /// Nil when the CPU can't read the points: they must have been written by the CPU (see
-    /// `PublishedAttribute.isCPUWritten`), as a GPU pass's points can't be without a readback.
-    /// Nil too for an index list, which has no line order to follow: only implicit points and strips
-    /// are stroked, as `GPUStrokeTessellation` does.
+    /// One stroke per stroke of `points` (see `Points.strokeRanges(closesAll:)`), in `style`. Each
+    /// point's `.size` multiplies the width and its `.color` colors it. Its `.normal`, or else its
+    /// `.rotation` turning `style.up`, is the way its ribbon faces. Nil when the CPU can't read the
+    /// points: they must have been written by the CPU (see `PublishedAttribute.isCPUWritten`), as a
+    /// GPU pass's points can't be without a readback.
     static func strokes(from points: Points, style: Style, closesAll: Bool) -> [Stroke]? {
         guard let positionFloats = points.position.cpuFloats(components: 3) else { return nil }
         var colorFloats: ContiguousArray<Float>?
@@ -134,12 +132,7 @@ public extension Stroke {
             normalFloats = turned
         }
 
-        let ranges: [(range: Range<Int>, closed: Bool)]
-        switch points.topology {
-            case let .strips(strips): ranges = strips.map { ($0.range, closesAll || $0.closed) }
-            case .implicit: ranges = [(0 ..< points.count, closesAll)]
-            case .indexed, .gpuStrips: return nil
-        }
+        guard let ranges = points.strokeRanges(closesAll: closesAll) else { return nil }
         return ranges.compactMap { strip in
             guard !strip.range.isEmpty else { return nil }
             let strokePoints = ContiguousArray(strip.range.map {

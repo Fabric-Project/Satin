@@ -64,6 +64,10 @@ public final class ParametricGeometry: Geometry {
         super.update()
     }
 
+    override public func prepareVertexData() {
+        updateGeometry()
+    }
+
     func setupGeometry() {
         generateGeometry()
 

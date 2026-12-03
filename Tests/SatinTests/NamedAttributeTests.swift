@@ -25,7 +25,7 @@ final class NamedAttributeTests: XCTestCase {
 
     private func points(_ customs: [String]) throws -> Points {
         try Points(attributes: [(.position, try positions())] + customs.map { (AttributeName.custom($0), try floats()) },
-                   topology: .implicit, bounds: .unknown)
+                   bounds: .unknown)
     }
 
     // MARK: - Existing meshes

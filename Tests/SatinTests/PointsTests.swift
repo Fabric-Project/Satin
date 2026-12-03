@@ -3,8 +3,9 @@ import Satin
 import simd
 import XCTest
 
-/// `Points`: named attributes given slots by `AttributeBindings`, topologies turned into indices once, and a
-/// geometry that binds whichever points it is given, unbinding what the previous ones had.
+/// `Points`: named attributes given slots by `AttributeBindings`, strokes read from `.strokeStart` and an
+/// exact repeat, and a geometry that binds whichever points and indices it is given, unbinding what the
+/// previous ones had.
 final class PointsTests: XCTestCase {
     func testStandardAttributesTakeTheirSlotsAndCustomOnesTakeCustomSlotsInOrder() throws {
         let context = try makeContext()
@@ -15,7 +16,7 @@ final class PointsTests: XCTestCase {
             (.color, try floats4(count: 2, context)),
             (.custom("age"), try floats1(count: 2, context)),
             (.size, try floats1(count: 2, context)),
-        ], topology: .implicit, bounds: .unknown)
+        ], bounds: .unknown)
 
         XCTAssertEqual(points.attributes.map { $0.key }, [.position, .custom("heat"), .color, .custom("age"), .size])
         XCTAssertEqual(AttributeBindings.bindings(for: points).map(\.index), [.Position, .Custom0, .Color, .Custom1, .PointSize])
@@ -27,36 +28,18 @@ final class PointsTests: XCTestCase {
         let context = try makeContext()
         let position = try floats3(count: 3, context)
 
-        XCTAssertThrowsError(try Points(attributes: [(.color, try floats4(count: 3, context))], topology: .implicit, bounds: .unknown)) {
+        XCTAssertThrowsError(try Points(attributes: [(.color, try floats4(count: 3, context))], bounds: .unknown)) {
             XCTAssertEqual($0 as? PointsError, .missingPosition)
         }
-        XCTAssertThrowsError(try Points(attributes: [(.position, position), (.position, position)], topology: .implicit, bounds: .unknown)) {
+        XCTAssertThrowsError(try Points(attributes: [(.position, position), (.position, position)], bounds: .unknown)) {
             XCTAssertEqual($0 as? PointsError, .duplicateAttribute(.position))
         }
-        XCTAssertThrowsError(try Points(attributes: [(.position, position), (.color, try floats4(count: 2, context))], topology: .implicit, bounds: .unknown)) {
+        XCTAssertThrowsError(try Points(attributes: [(.position, position), (.color, try floats4(count: 2, context))], bounds: .unknown)) {
             XCTAssertEqual($0 as? PointsError, .attributeTooShort(.color))
         }
         let tooMany = try (0 ... AttributeName.customIndices.count).map { (AttributeName.custom("c\($0)"), try floats1(count: 3, context)) }
-        XCTAssertThrowsError(try Points(attributes: [(.position, position)] + tooMany, topology: .implicit, bounds: .unknown)) {
+        XCTAssertThrowsError(try Points(attributes: [(.position, position)] + tooMany, bounds: .unknown)) {
             XCTAssertEqual($0 as? PointsError, .tooManyCustomAttributes(limit: AttributeName.customIndices.count))
-        }
-        XCTAssertThrowsError(try Points(attributes: [(.position, position)], topology: .indexed([0, 3]), bounds: .unknown)) {
-            XCTAssertEqual($0 as? PointsError, .topologyOutOfRange)
-        }
-    }
-
-    func testStripsMustBeInOrderAndApart() throws {
-        let context = try makeContext()
-        let position = try floats3(count: 4, context)
-        XCTAssertThrowsError(try Points(attributes: [(.position, position)],
-                                        topology: .strips([PointStrip(range: 2 ..< 4, closed: false), PointStrip(range: 0 ..< 2, closed: false)]),
-                                        bounds: .unknown)) {
-            XCTAssertEqual($0 as? PointsError, .stripsOutOfOrder)
-        }
-        XCTAssertThrowsError(try Points(attributes: [(.position, position)],
-                                        topology: .strips([PointStrip(range: 0 ..< 3, closed: false), PointStrip(range: 2 ..< 4, closed: false)]),
-                                        bounds: .unknown)) {
-            XCTAssertEqual($0 as? PointsError, .stripsOutOfOrder)
         }
     }
 
@@ -70,25 +53,71 @@ final class PointsTests: XCTestCase {
         XCTAssertThrowsError(try PointsDrawArguments(buffer: buffer, offset: -4)) { XCTAssertEqual($0 as? PointsError, .drawArgumentsOutOfRange) }
     }
 
-    func testEmptyTopologyDrawsNothing() throws {
+    func testIndicesHaveTheirOwnCountAndAnEmptyListDrawsNothing() throws {
         let context = try makeContext()
-        let position = try floats3(count: 3, context)
-        let unconnected = try Points(attributes: [(.position, position)], topology: .indexed([]), bounds: .unknown)
+        let points = try Points(attributes: [(.position, try floats3(count: 4, context))], bounds: .unknown)
+        let indices = try indexBuffer([0, 1, 2, 0, 2, 3], context)
+
+        let triangles = Geometry(context: context, points: points, indices: indices, primitiveType: .triangle)
+        XCTAssertTrue(triangles.elementBuffer === indices)
+        XCTAssertEqual(triangles.indexCount, 6)
+        XCTAssertFalse(triangles.drawsNothing)
+
+        let unconnected = Geometry(context: context, points: points, indices: try indexBuffer([], context), primitiveType: .triangle)
         XCTAssertTrue(unconnected.drawsNothing)
-        XCTAssertTrue(try Points(attributes: [(.position, position)], topology: .strips([]), bounds: .unknown).drawsNothing)
-        XCTAssertFalse(try Points(attributes: [(.position, position)], topology: .implicit, bounds: .unknown).drawsNothing)
-        XCTAssertNil(Geometry(context: context, points: unconnected, primitiveType: .triangle).elementBuffer)
+
+        let inOrder = Geometry(context: context, points: points, primitiveType: .triangle)
+        XCTAssertNil(inOrder.elementBuffer)
+        XCTAssertFalse(inOrder.drawsNothing)
+
+        // Points given next without indices draw in order again.
+        triangles.setPoints(points)
+        XCTAssertNil(triangles.elementBuffer)
     }
 
-    func testStripsBecomeIndicesWithARestartBetweenEach() throws {
+    func testAdoptedIndicesKeepTheirOffset() throws {
         let context = try makeContext()
-        let points = try Points(attributes: [(.position, try floats3(count: 7, context))],
-                                topology: .strips([PointStrip(range: 0 ..< 4, closed: true), PointStrip(range: 4 ..< 7, closed: false)]),
-                                bounds: .unknown)
-        let elements = try XCTUnwrap(points.elements)
-        let indices = Array(UnsafeBufferPointer(start: try XCTUnwrap(elements.data).bindMemory(to: UInt32.self, capacity: elements.count),
-                                                count: elements.count))
-        XCTAssertEqual(indices, [0, 1, 2, 3, 0, UInt32.max, 4, 5, 6])
+        let buffer = try XCTUnwrap(context.device.makeBuffer(length: 32, options: .storageModeShared))
+        let indices = ElementBuffer(adopting: buffer, type: .uint32, count: 3, byteOffset: 8)
+        XCTAssertEqual(indices.byteOffset, 8)
+        let geometry = Geometry(context: context, points: try Points(attributes: [(.position, try floats3(count: 3, context))], bounds: .unknown),
+                                indices: indices, primitiveType: .triangle)
+        geometry.update()
+        XCTAssertTrue(geometry.indexBuffer === buffer)
+    }
+
+    func testStrokesStartWhereStrokeStartIsSetAndCloseOnAnExactRepeat() throws {
+        let context = try makeContext()
+        // A, B, C, A again, then D, E: a closed triangle, then an open line.
+        let positions: ContiguousArray<simd_float3> = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 0, 0], [5, 0, 0], [6, 0, 0]]
+        let points = try strokePoints(positions, starts: [1, 0, 0, 0, 1, 0], context)
+        let ranges = try XCTUnwrap(points.strokeRanges(closesAll: false))
+        XCTAssertEqual(ranges.map(\.range), [0 ..< 3, 4 ..< 6])
+        XCTAssertEqual(ranges.map(\.closed), [true, false])
+        XCTAssertEqual(try XCTUnwrap(points.strokeRanges(closesAll: true)).map(\.closed), [true, true])
+        XCTAssertEqual(points.strokeCapacity, 2)
+
+        // Without the start at D, one open stroke runs on through A's repeat.
+        let joined = try strokePoints(positions, starts: [0, 0, 0, 0, 0, 0], context)
+        XCTAssertEqual(try XCTUnwrap(joined.strokeRanges(closesAll: false)).map(\.range), [0 ..< 6])
+        XCTAssertEqual(try XCTUnwrap(joined.strokeRanges(closesAll: false)).map(\.closed), [false])
+
+        // Three points back to the first are a line out and back, not a closed shape.
+        let outAndBack = try strokePoints([[0, 0, 0], [1, 0, 0], [0, 0, 0]], starts: nil, context)
+        XCTAssertEqual(try XCTUnwrap(outAndBack.strokeRanges(closesAll: false)).map(\.closed), [false])
+        XCTAssertEqual(outAndBack.strokeCapacity, 1)
+    }
+
+    func testStrokesNeedPointsTheCPUCanRead() throws {
+        let context = try makeContext()
+        let buffer = try XCTUnwrap(context.device.makeBuffer(length: 64, options: .storageModeShared))
+        let written = PublishedAttribute(adopting: buffer, layout: AttributeLayout(scalar: .float32, components: 3, byteOffset: 0, byteStride: 16), count: 4)
+        XCTAssertNil(try Points(attributes: [(.position, written)], bounds: .unknown).strokeRanges(closesAll: false))
+
+        let flags = PublishedAttribute(adopting: buffer, layout: AttributeLayout(scalar: .uint8, components: 1, byteOffset: 0, byteStride: 1), count: 4)
+        let points = try Points(attributes: [(.position, try floats3(count: 4, context)), (.strokeStart, flags)], bounds: .unknown)
+        XCTAssertNil(points.strokeRanges(closesAll: false))
+        XCTAssertEqual(points.strokeCapacity, 4, "Stroke starts a GPU pass wrote could start a stroke at every point")
     }
 
     func testAGeometryBindsEveryAttributeAndUnbindsWhatTheNextPointsLack() throws {
@@ -96,7 +125,7 @@ final class PointsTests: XCTestCase {
         let colored = try Points(attributes: [(.position, try floats3(count: 2, context)),
                                               (.color, try floats4(count: 2, context)),
                                               (.size, try floats1(count: 2, context))],
-                                 topology: .implicit, bounds: .unknown)
+                                 bounds: .unknown)
         let geometry = Geometry(context: context, points: colored, primitiveType: .point)
         geometry.update()
         XCTAssertTrue(geometry.hasAttribute(named: .color))
@@ -111,15 +140,6 @@ final class PointsTests: XCTestCase {
         XCTAssertEqual(geometry.vertexDescriptor.attributes[VertexAttributeIndex.Color.rawValue].format, .invalid)
     }
 
-    func testStripsIndexOnlyStripPrimitives() throws {
-        let context = try makeContext()
-        let points = try Points(attributes: [(.position, try floats3(count: 4, context))],
-                                topology: .strips([PointStrip(range: 0 ..< 2, closed: false), PointStrip(range: 2 ..< 4, closed: false)]),
-                                bounds: .unknown)
-        XCTAssertNotNil(Geometry(context: context, points: points, primitiveType: .lineStrip).elementBuffer)
-        XCTAssertNil(Geometry(context: context, points: points, primitiveType: .point).elementBuffer)
-    }
-
     func testRepublishingTheSameLayoutKeepsTheVertexDescriptor() throws {
         let context = try makeContext()
         let geometry = Geometry(context: context, points: try Points(positions: [[0, 0, 0]], allocator: context.gpuAllocator), primitiveType: .point)
@@ -128,13 +148,29 @@ final class PointsTests: XCTestCase {
         XCTAssertTrue(geometry.vertexDescriptor === descriptor)
 
         geometry.setPoints(try Points(attributes: [(.position, try floats3(count: 1, context)), (.color, try floats4(count: 1, context))],
-                                      topology: .implicit, bounds: .unknown))
+                                      bounds: .unknown))
         XCTAssertFalse(geometry.vertexDescriptor === descriptor)
     }
 
     private func makeContext() throws -> Context {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         return Context(device: device, sampleCount: 1, colorPixelFormat: .bgra8Unorm)
+    }
+
+    private func indexBuffer(_ indices: [UInt32], _ context: Context) throws -> ElementBuffer {
+        let buffer = try XCTUnwrap(context.device.makeBuffer(length: max(indices.count, 1) * 4, options: .storageModeShared))
+        if !indices.isEmpty { buffer.contents().copyMemory(from: indices, byteCount: indices.count * 4) }
+        return ElementBuffer(adopting: buffer, type: .uint32, count: indices.count)
+    }
+
+    private func strokePoints(_ positions: ContiguousArray<simd_float3>, starts: ContiguousArray<UInt8>?, _ context: Context) throws -> Points {
+        var attributes: [(AttributeName, PublishedAttribute)] = [
+            (.position, try PublishedAttribute.publishing(positions, scalar: .float32, components: 3, allocator: context.gpuAllocator)),
+        ]
+        if let starts {
+            attributes.append((.strokeStart, try PublishedAttribute.publishing(starts, scalar: .uint8, components: 1, allocator: context.gpuAllocator)))
+        }
+        return try Points(attributes: attributes, bounds: .unknown)
     }
 
     private func floats1(count: Int, _ context: Context) throws -> PublishedAttribute {

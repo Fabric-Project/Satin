@@ -117,7 +117,7 @@ public final class PublishedAttribute: VertexAttribute {
         self.init(adopting: buffer, layout: layout, count: count, isCPUWritten: false)
     }
 
-    private init(adopting buffer: MTLBuffer, layout: AttributeLayout, count: Int, isCPUWritten: Bool) {
+    init(adopting buffer: MTLBuffer, layout: AttributeLayout, count: Int, isCPUWritten: Bool) {
         precondition(count >= 0, "An attribute can't have a negative count")
         precondition(count == 0 || layout.byteOffset + (count - 1) * layout.byteStride + layout.elementSize <= buffer.length,
                      "The buffer is too short for \(count) elements in this layout")
@@ -168,6 +168,19 @@ public final class PublishedAttribute: VertexAttribute {
             for component in 0 ..< components {
                 values.append(contents.load(fromByteOffset: start + component * 4, as: Float.self))
             }
+        }
+        return values
+    }
+
+    /// The first byte of each element, read from `buffer` on the CPU, or nil when the CPU didn't
+    /// write it or it isn't uint8.
+    public func cpuBytes() -> ContiguousArray<UInt8>? {
+        guard isCPUWritten, layout.scalar == .uint8 else { return nil }
+        let contents = UnsafeRawPointer(buffer.contents())
+        var values = ContiguousArray<UInt8>()
+        values.reserveCapacity(elementCount)
+        for element in 0 ..< elementCount {
+            values.append(contents.load(fromByteOffset: layout.byteOffset + element * layout.byteStride, as: UInt8.self))
         }
         return values
     }

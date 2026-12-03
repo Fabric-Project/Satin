@@ -185,14 +185,14 @@ final class GPUStrokeTessellationTests: XCTestCase {
         XCTAssertEqual(corner.drawn, 2 * 4 + 1)
     }
 
-    func testStripsAreStrokedSeparately() throws {
+    func testStrokeStartsStrokeSeparately() throws {
         let position = try PublishedAttribute.publishing(ContiguousArray<simd_float3>([[0, 0, 0], [1, 0, 0], [5, 0, 0], [6, 0, 0]]),
                                                          scalar: .float32, components: 3, allocator: context.gpuAllocator)
-        let points = try Points(attributes: [(.position, position)],
-                                topology: .strips([PointStrip(range: 0 ..< 2, closed: false), PointStrip(range: 2 ..< 4, closed: false)]),
-                                bounds: .unknown)
+        let starts = try PublishedAttribute.publishing(ContiguousArray<UInt8>([1, 0, 1, 0]), scalar: .uint8, components: 1,
+                                                       allocator: context.gpuAllocator)
+        let points = try Points(attributes: [(.position, position), (.strokeStart, starts)], bounds: .unknown)
         let ribbons = try tessellate(points, style: Stroke.Style(width: 0.2, join: .bevel, cap: .butt))
-        // One segment per strip; nothing bridges x = 1 to x = 5.
+        // One segment per stroke; nothing bridges x = 1 to x = 5.
         XCTAssertEqual(ribbons.drawn, 2 * 4)
         XCTAssertFalse(ribbons.drawnPositions.contains { $0.x > 1.1 && $0.x < 4.9 })
     }
@@ -205,7 +205,7 @@ final class GPUStrokeTessellationTests: XCTestCase {
         func counted(_ count: UInt32) throws -> Points {
             arguments.contents().storeBytes(of: MTLDrawPrimitivesIndirectArguments(vertexCount: count, instanceCount: 1, vertexStart: 0, baseInstance: 0),
                                             as: MTLDrawPrimitivesIndirectArguments.self)
-            return try Points(attributes: [(.position, position)], topology: .implicit, bounds: .unknown,
+            return try Points(attributes: [(.position, position)], bounds: .unknown,
                               drawArguments: try PointsDrawArguments(buffer: arguments, offset: 0))
         }
         let style = Stroke.Style(width: 0.2, join: .bevel, cap: .butt)
@@ -309,7 +309,7 @@ final class GPUStrokeTessellationTests: XCTestCase {
         let sizes: ContiguousArray<Float> = [0.4, 1, 1, 0.6]
         let position = try PublishedAttribute.publishing(positions, scalar: .float32, components: 3, allocator: context.gpuAllocator)
         let size = try PublishedAttribute.publishing(sizes, scalar: .float32, components: 1, allocator: context.gpuAllocator)
-        let points = try Points(attributes: [(.position, position), (.size, size)], topology: .implicit, bounds: .of(positions))
+        let points = try Points(attributes: [(.position, position), (.size, size)], bounds: .of(positions))
         let style = Stroke.Style(width: 0.5, join: .round, cap: .round, roundResolution: 8)
 
         let gpu = try tessellate(points, style: style)
@@ -413,22 +413,26 @@ final class GPUStrokeTessellationTests: XCTestCase {
         return found
     }
 
-    /// Points with sizes, in strips, from `strokes`: each a list of (position, size) and whether it closes.
+    /// Points with sizes, stroke by stroke, from `strokes`: each a list of (position, size) and whether
+    /// it closes. Each stroke's first point starts it, and a closed one of three or more points repeats
+    /// its first point last, which is what closes it.
     private func sizedStrips(_ strokes: [(points: [(simd_float3, Float)], closed: Bool)]) throws -> Points {
         var positions = ContiguousArray<simd_float3>()
         var sizes = ContiguousArray<Float>()
-        var strips = ContiguousArray<PointStrip>()
+        var starts = ContiguousArray<UInt8>()
         for stroke in strokes {
-            let start = positions.count
-            for (position, size) in stroke.points {
+            var strokePoints = stroke.points
+            if stroke.closed, strokePoints.count >= 3, let first = strokePoints.first { strokePoints.append(first) }
+            for (index, (position, size)) in strokePoints.enumerated() {
                 positions.append(position)
                 sizes.append(size)
+                starts.append(index == 0 ? 1 : 0)
             }
-            strips.append(PointStrip(range: start ..< positions.count, closed: stroke.closed))
         }
         let position = try PublishedAttribute.publishing(positions, scalar: .float32, components: 3, allocator: context.gpuAllocator)
         let size = try PublishedAttribute.publishing(sizes, scalar: .float32, components: 1, allocator: context.gpuAllocator)
-        return try Points(attributes: [(.position, position), (.size, size)], topology: .strips(strips), bounds: .of(positions))
+        let strokeStart = try PublishedAttribute.publishing(starts, scalar: .uint8, components: 1, allocator: context.gpuAllocator)
+        return try Points(attributes: [(.position, position), (.size, size), (.strokeStart, strokeStart)], bounds: .of(positions))
     }
 
     /// A stroke tapered toward both ends, as Sigil's are, subdivided into `count` points along an arc
@@ -533,7 +537,7 @@ final class GPUStrokeTessellationTests: XCTestCase {
         let gpu = drawnTexcoords(ribbons)
         let cpu = try strokeGeometryTexcoords(try line(arc), style: style)
         for index in 1 ..< count - 1 {
-            for vertex in cpu where simd_distance(vertex.position, arc[index]) > 0.1, simd_distance(vertex.position, arc[index]) < 0.2 {
+            for vertex in cpu where simd_distance(vertex.position, arc[index]) > 0.1 && simd_distance(vertex.position, arc[index]) < 0.2 {
                 let match = gpu.first { simd_distance($0.position, vertex.position) < 1e-4 }
                 XCTAssertNotNil(match, "point \(index): the rib at \(vertex.position)")
                 if let match { XCTAssertLessThan(simd_reduce_max(simd_abs(match.texcoord - vertex.texcoord)), 1e-3, "point \(index)") }
@@ -654,15 +658,20 @@ final class GPUStrokeTessellationTests: XCTestCase {
         let style = Stroke.Style(width: 0.5, join: .round, cap: .round, roundResolution: 8)
         let gpu = try tessellate(jittery, style: style).drawnPositions
         let cpu = try cpuRibbon(jittery, style: style).positions
+        // The ends never fold, so the line runs from its first point to its last, (3, -0.06), coming
+        // from the last unfolded point, (2.5, 0): its end cap points that way, not back on itself.
+        let end = simd_float3(3, -0.06, 0)
+        let endDirection = simd_normalize(end - simd_float3(2.5, 0, 0))
         for (name, positions) in [("GPU", gpu), ("Stroke Geometry", cpu)] {
             XCTAssertFalse(positions.isEmpty, name)
             let low = positions.reduce(simd_float3(repeating: .infinity)) { simd_min($0, $1) }
             let high = positions.reduce(simd_float3(repeating: -.infinity)) { simd_max($0, $1) }
-            // As a straight line from the first point to the last: the folded points draw nothing.
+            // The start cap faces back along +x from (0, 0); the folded points draw nothing.
             XCTAssertEqual(low.x, -0.25, accuracy: 1e-4, name)
-            XCTAssertEqual(high.x, 3.25, accuracy: 1e-4, name)
             XCTAssertLessThanOrEqual(high.y, 0.25 + 1e-4, name)
-            XCTAssertGreaterThanOrEqual(low.y, -0.25 - 1e-4, name)
+            // The end cap's tip is half a width on along the line's last direction.
+            XCTAssertEqual(high.x, end.x + 0.25 * endDirection.x, accuracy: 1e-4, name)
+            XCTAssertGreaterThanOrEqual(low.y, end.y - 0.25 - 1e-4, name)
         }
     }
 
@@ -725,7 +734,7 @@ final class GPUStrokeTessellationTests: XCTestCase {
     private func line(facing name: AttributeName, _ attribute: PublishedAttribute) throws -> Points {
         let positions: ContiguousArray<simd_float3> = [[0, 0, 0], [1, 0, 0], [2, 0, 0]]
         let position = try PublishedAttribute.publishing(positions, scalar: .float32, components: 3, allocator: context.gpuAllocator)
-        return try Points(attributes: [(.position, position), (name, attribute)], topology: .implicit, bounds: .of(positions))
+        return try Points(attributes: [(.position, position), (name, attribute)], bounds: .of(positions))
     }
 
     /// The ribbon Stroke Geometry's tessellator makes of `points`.
@@ -789,7 +798,7 @@ final class GPUStrokeTessellationTests: XCTestCase {
     private func points(_ positions: ContiguousArray<simd_float3>, facing normals: ContiguousArray<simd_float3>) throws -> Points {
         let position = try PublishedAttribute.publishing(positions, scalar: .float32, components: 3, allocator: context.gpuAllocator)
         let normal = try PublishedAttribute.publishing(normals, scalar: .float32, components: 3, allocator: context.gpuAllocator)
-        return try Points(attributes: [(.position, position), (.normal, normal)], topology: .implicit, bounds: .of(positions))
+        return try Points(attributes: [(.position, position), (.normal, normal)], bounds: .of(positions))
     }
 
     func testPiecesThatShareAnEdgeShareItsVerticesExactly() throws {
@@ -806,7 +815,7 @@ final class GPUStrokeTessellationTests: XCTestCase {
         let sizes = ContiguousArray<Float>((0 ..< count).map { 1 + Float($0) * 0.037 })
         let base = try points(positions, facing: normals)
         let size = try PublishedAttribute.publishing(sizes, scalar: .float32, components: 1, allocator: context.gpuAllocator)
-        let arc = try Points(attributes: base.attributes.map { ($0.key, $0.attribute) } + [(.size, size)], topology: .implicit, bounds: .of(positions))
+        let arc = try Points(attributes: base.attributes.map { ($0.key, $0.attribute) } + [(.size, size)], bounds: .of(positions))
         for join in [Stroke.Join.round, .miter, .bevel] {
             for cap in [Stroke.Cap.round, .square] {
                 let label = "\(join) join, \(cap) cap"
@@ -913,17 +922,32 @@ final class GPUStrokeTessellationTests: XCTestCase {
         }
     }
 
-    func testIndexedPointsAreRejectedByBothTessellators() throws {
+    func testAnExactRepeatClosesAStrokeAsCloseAllDoes() throws {
+        let square: ContiguousArray<simd_float3> = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]]
+        let style = Stroke.Style(width: 0.2, join: .bevel, cap: .butt)
+        let repeated = try line(square + [square[0]])
+        let closedByRepeat = try tessellate(repeated, style: style)
+        var closesAll = GPUStrokeTessellation.Options.plain
+        closesAll.closesAll = true
+        let closedByOption = try tessellate(try line(square), style: style, options: closesAll)
+        XCTAssertEqual(closedByRepeat.drawn, closedByOption.drawn)
+        XCTAssertEqual(try XCTUnwrap(Stroke.strokes(from: repeated, style: style, closesAll: false)).map(\.closed), [true])
+
+        // A repeat that isn't exact leaves the stroke open, with its caps.
+        let nearly = try tessellate(try line(square + [[0, 1e-3, 0]]), style: Stroke.Style(width: 0.2, join: .bevel, cap: .square))
+        XCTAssertNotEqual(nearly.drawn, try tessellate(repeated, style: Stroke.Style(width: 0.2, join: .bevel, cap: .square)).drawn)
+    }
+
+    func testStrokeStartsThatArentBytesAreRejected() throws {
         let positions: ContiguousArray<simd_float3> = [[0, 0, 0], [1, 0, 0], [2, 0, 0]]
         let position = try PublishedAttribute.publishing(positions, scalar: .float32, components: 3, allocator: context.gpuAllocator)
-        let points = try Points(attributes: [(.position, position)], topology: .indexed([2, 0]), bounds: .of(positions))
-
-        XCTAssertNil(Stroke.strokes(from: points, style: Stroke.Style(), closesAll: false))
+        let starts = try PublishedAttribute.publishing(ContiguousArray<Float>([1, 0, 0]), scalar: .float32, components: 1, allocator: context.gpuAllocator)
+        let points = try Points(attributes: [(.position, position), (.strokeStart, starts)], bounds: .of(positions))
 
         let commandBuffer = try XCTUnwrap(context.device.makeCommandQueue()?.makeCommandBuffer())
         XCTAssertThrowsError(try GPUStrokeTessellation.encode(points: points, style: Stroke.Style(), options: .plain, pipelines: pipelines,
                                                               commandBuffer: commandBuffer, allocator: context.gpuAllocator)) {
-            XCTAssertEqual($0 as? GPUStrokeTessellation.TessellationError, .unsupportedTopology)
+            XCTAssertEqual($0 as? GPUStrokeTessellation.TessellationError, .unsupportedLayout(.strokeStart))
         }
     }
 

@@ -257,6 +257,10 @@ public final class SlugTextGeometry: Geometry {
         super.update()
     }
 
+    override public func prepareVertexData() {
+        updateGeometryData()
+    }
+
     private func assignBuffers() {
         positionBuffer.data = positions
         glyphDataBuffer.data = glyphData

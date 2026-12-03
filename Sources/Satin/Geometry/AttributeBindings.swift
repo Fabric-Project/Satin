@@ -40,10 +40,14 @@ public enum AttributeName: Hashable {
     /// coefficient (3, 8 or 15 for degrees 1 to 3), float16 or float32. Wider than a vertex format,
     /// so shaders read it from its buffer (`SATIN_BUFFER_SH`).
     case sh
+    /// Nonzero where a new stroke starts at this point, one uint8 per point: a stroke runs from its
+    /// start to the point before the next start. Zero or absent continues the stroke, and the first
+    /// point always starts one. A stroke whose last point has its first point's exact position closes.
+    case strokeStart
     case custom(String)
 
     /// The slot this canonical name always takes, or nil for a custom one and for the canonical
-    /// names Satin had no slot for (`scale`, `rotation`, `sh`), which take free slots as custom
+    /// names Satin had no slot for (`scale`, `rotation`, `sh`, `strokeStart`), which take free slots as custom
     /// names do.
     public var standardIndex: VertexAttributeIndex? {
         switch self {
@@ -63,7 +67,24 @@ public enum AttributeName: Hashable {
             case .shadingBasisV: return .ShadingBasisV
             case .size: return .PointSize
             case .previousPosition: return .PreviousPosition
-            case .scale, .rotation, .sh, .custom: return nil
+            case .scale, .rotation, .sh, .strokeStart, .custom: return nil
+        }
+    }
+
+    /// What a canonical name's attribute holds: its components, and the scalars it may be stored as,
+    /// the first being what new ones use. Nil where the width isn't fixed: `sh` (3, 8 or 15 RGB
+    /// triples), names whose data comes from an asset as it is (`anisotropy`, `occlusion`,
+    /// `edgeCrease`, `shadingBasisU`, `shadingBasisV`), and custom names, which declare their own.
+    public var canonicalType: (components: Int, scalars: [AttributeScalar])? {
+        let floats: [AttributeScalar] = [.float32, .float16]
+        switch self {
+            case .size: return (1, floats)
+            case .texcoord: return (2, floats)
+            case .position, .normal, .tangent, .bitangent, .binormal, .previousPosition, .scale: return (3, floats)
+            case .color, .rotation, .jointWeights: return (4, floats)
+            case .jointIndices: return (4, [.uint16])
+            case .strokeStart: return (1, [.uint8])
+            case .anisotropy, .occlusion, .edgeCrease, .shadingBasisU, .shadingBasisV, .sh, .custom: return nil
         }
     }
 
@@ -71,7 +92,7 @@ public enum AttributeName: Hashable {
     public static let canonical: [AttributeName] = [
         .position, .normal, .texcoord, .tangent, .bitangent, .color, .anisotropy, .binormal, .occlusion,
         .edgeCrease, .jointIndices, .jointWeights, .shadingBasisU, .shadingBasisV, .size, .previousPosition,
-        .scale, .rotation, .sh
+        .scale, .rotation, .sh, .strokeStart
     ]
 
     /// The canonical name whose slot is `index`, or nil for a slot only custom names take.
@@ -110,6 +131,7 @@ public enum AttributeName: Hashable {
             case .scale: return "scale"
             case .rotation: return "rotation"
             case .sh: return "sh"
+            case .strokeStart: return "strokeStart"
             case let .custom(name):
                 guard AttributeBindings.isShaderIdentifier(name),
                       !Self.canonical.contains(where: { $0.shaderName?.caseInsensitiveCompare(name) == .orderedSame })

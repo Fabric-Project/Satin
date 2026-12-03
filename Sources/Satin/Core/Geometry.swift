@@ -374,10 +374,11 @@ open class Geometry {
         setup()
     }
 
-    /// Draws `points` as `primitiveType`, binding their published attributes without copying them.
-    public convenience init(context: Context, points: Points, primitiveType: MTLPrimitiveType) {
+    /// Draws `points` as `primitiveType`, binding their published attributes without copying them,
+    /// in the order `indices` gives, or every point in order without them (see `setPoints`).
+    public convenience init(context: Context, points: Points, indices: ElementBuffer? = nil, primitiveType: MTLPrimitiveType) {
         self.init(context: context, primitiveType: primitiveType)
-        setPoints(points)
+        setPoints(points, indices: indices)
     }
 
     /// Every attribute's name and the slot `AttributeBindings` gave it, in the order they were
@@ -390,19 +391,27 @@ open class Geometry {
     private var pointNames = ContiguousArray<AttributeName>()
     /// Reused when names are added or removed, so it allocates only as the set grows.
     private var reassignedBindings = ContiguousArray<AttributeBinding>()
-    /// The last points connect to nothing (an empty index list or strips), so there is nothing to draw.
+    /// The last points were given an empty index list: they connect to nothing, so there is nothing to draw.
     /// Readable, for code that reads a geometry's primitives itself.
     public private(set) var drawsNothing = false
     /// The last points' GPU-written count, drawn instead of `vertexCount`, which is then only the
     /// capacity. Readable, for code that reads a geometry's vertices itself, on the GPU.
     public private(set) var drawArguments: PointsDrawArguments?
+    /// How many of the last indices a GPU pass counted, drawn instead of `indexCount`, which is then
+    /// only their capacity.
+    public private(set) var indexedDrawArguments: IndexedDrawArguments?
 
     /// Draws `points` from now on, in place of whatever points, bounds and indices this geometry
-    /// had: every attribute by its name, and the topology's indices where they apply. Attributes the
-    /// geometry has under other names, such as pieces' joints, stay.
-    /// Strips need a strip primitive (`.lineStrip`, `.triangleStrip`); other primitives draw the
-    /// points in order. Draws already recorded keep the points they were recorded with.
-    public func setPoints(_ points: Points) {
+    /// had: every attribute by its name. Attributes the geometry has under other names, such as
+    /// pieces' joints, stay. Draws already recorded keep the points they were recorded with.
+    ///
+    /// `indices` are the points to draw, in order, with their own count: nil draws every point in
+    /// order (as many as `points.drawArguments` counts, when a GPU pass counted them), and an empty
+    /// list draws nothing. With a strip primitive (`.lineStrip`, `.triangleStrip`), a uint32 index of
+    /// 0xFFFFFFFF (an int32 -1) restarts the strip. Every other index must name one of the points.
+    /// `indexedDrawArguments`, with `indices`, draws as many of them as a GPU pass counted
+    /// (see `GPUIndexPreparation`); `indices.count` is then their capacity.
+    public func setPoints(_ points: Points, indices: ElementBuffer? = nil, indexedDrawArguments: IndexedDrawArguments? = nil) {
         // One change for the whole set: observers never see some slots from the old points and
         // some from the new.
         changeAttributes {
@@ -418,17 +427,11 @@ open class Geometry {
             }
         }
 
-        drawsNothing = points.drawsNothing
-        drawArguments = points.drawArguments
-        switch points.topology {
-            case .implicit:
-                setElements(nil)
-            case .indexed:
-                setElements(points.elements)
-            case .strips, .gpuStrips:
-                if primitiveType == .lineStrip || primitiveType == .triangleStrip { drawArguments = nil }
-                setElements(primitiveType == .lineStrip || primitiveType == .triangleStrip ? points.elements : nil)
-        }
+        drawsNothing = indices?.count == 0
+        // Indices choose the points themselves, so a GPU count of the points doesn't apply to them.
+        drawArguments = indices == nil ? points.drawArguments : nil
+        self.indexedDrawArguments = indices == nil ? nil : indexedDrawArguments
+        setElements(indices)
 
         switch points.bounds {
             case let .known(bounds):
@@ -445,6 +448,11 @@ open class Geometry {
     open func update() {
         updateBuffers()
     }
+
+    /// Builds any vertex data still waiting to be built on the CPU, without touching the GPU, as
+    /// `update()` would first: geometries that generate their data lazily override it. Called by
+    /// `snapshot(reusing:allocator:)`, so a geometry not yet drawn is taken whole.
+    open func prepareVertexData() {}
 
     open func encode(in context: EncodingContext) throws {}
 
@@ -489,6 +497,12 @@ open class Geometry {
             return
         }
         let elements = context.elements ?? self
+        if let indexedDrawArguments, context.elements == nil, let indexBuffer, let indexType {
+            context.drawIndexedPrimitives(type: primitiveType, indexType: indexType, indexBuffer: indexBuffer,
+                                          indexBufferOffset: indexBufferOffset + context.indexBufferOffset,
+                                          indirectBuffer: indexedDrawArguments.buffer, indirectBufferOffset: indexedDrawArguments.offset)
+            return
+        }
         if let indexBuffer = elements.indexBuffer, let indexType = elements.indexType {
             let indexCount = elements.indexCount
             if indexCount > 0 {
@@ -663,6 +677,7 @@ open class Geometry {
         pointNames.removeAll()
         drawsNothing = false
         drawArguments = nil
+        indexedDrawArguments = nil
         attributesChanged(layoutChanged: true)
     }
 
@@ -806,7 +821,7 @@ open class Geometry {
         }
 
         indexBuffer = elementBuffer.getBuffer(device: context.device)
-        indexBufferOffset = 0
+        indexBufferOffset = elementBuffer.byteOffset
     }
 
     // MARK: - Setup Vertex Attributes

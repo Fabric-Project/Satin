@@ -33,6 +33,10 @@ open class SatinGeometry: Geometry {
         super.update()
     }
 
+    override open func prepareVertexData() {
+        updateGeometryData()
+    }
+
     open func updateGeometryData() {
         if _updateData {
             updateData()

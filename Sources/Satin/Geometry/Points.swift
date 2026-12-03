@@ -10,29 +10,6 @@ import simd
 import SatinCore
 #endif
 
-/// One run of connected points: `range` of a `Points`' indices, back to its first when `closed`.
-public struct PointStrip: Equatable {
-    public let range: Range<Int>
-    public let closed: Bool
-
-    public init(range: Range<Int>, closed: Bool) {
-        self.range = range
-        self.closed = closed
-    }
-}
-
-/// How a set of points connects.
-public enum PointTopology {
-    /// Every point in order: points, or one line or triangle list through them all.
-    case implicit
-    /// Separate runs, drawn as line or triangle strips with a break between each.
-    case strips(ContiguousArray<PointStrip>)
-    /// An index list, for any primitive.
-    case indexed(ContiguousArray<UInt32>)
-    /// GPU-authored, immutable strip ranges and restart indices.
-    case gpuStrips(GPUPointStrips)
-}
-
 /// Whether the box around a set of points is known. Unknown bounds, as for points a GPU pass wrote,
 /// are never culled.
 public enum PointsBounds {
@@ -57,12 +34,6 @@ public enum PointsError: Error, Equatable {
     case tooManyCustomAttributes(limit: Int)
     /// An attribute with fewer elements than there are positions.
     case attributeTooShort(AttributeName)
-    /// A strip or index that reaches past the last point.
-    case topologyOutOfRange
-    /// Strips that overlap or aren't in the order of their first points.
-    case stripsOutOfOrder
-    /// A GPU-written count with CPU strips or indices, which could index past what was drawn.
-    case drawArgumentsNeedImplicitTopology
     /// Draw arguments whose record isn't wholly inside their buffer, or at an offset that isn't a
     /// multiple of 4.
     case drawArgumentsOutOfRange
@@ -94,8 +65,33 @@ public struct PointsDrawArguments {
     }
 }
 
+/// How many indices to draw, as a GPU pass wrote it: a whole `MTLDrawIndexedPrimitivesIndirectArguments`
+/// (count, instance count 1, then zeros) in `buffer` at `offset`, read by indexed indirect draws.
+/// Immutable once published. Its count is its first UInt32, as `PointsDrawArguments`' is.
+public struct IndexedDrawArguments {
+    public let buffer: MTLBuffer
+    public let offset: Int
+
+    /// Bytes in one record.
+    public static let recordLength = MemoryLayout<MTLDrawIndexedPrimitivesIndirectArguments>.stride
+
+    /// Throws `drawArgumentsOutOfRange` unless the record at `offset` is 4-byte aligned and lies
+    /// wholly inside `buffer`.
+    public init(buffer: MTLBuffer, offset: Int) throws {
+        guard offset >= 0, offset % 4 == 0,
+              offset <= buffer.length - Self.recordLength
+        else { throw PointsError.drawArgumentsOutOfRange }
+        self.buffer = buffer
+        self.offset = offset
+    }
+}
+
 /// A published set of points: immutable, so it can be held, queued and drawn by any number of
-/// consumers while its producer publishes the next. Draw it with `Geometry(context:points:primitiveType:)`.
+/// consumers while its producer publishes the next. Draw it with `Geometry(context:points:indices:primitiveType:)`.
+///
+/// Points say what each point is, not how points connect: connectivity is a separate index list
+/// with its own count, given to the geometry that draws them. Per-point data that shapes drawing,
+/// such as where a stroke starts (`.strokeStart`), is an ordinary attribute.
 ///
 /// Attributes are held by name. They have no slots until a draw binds them: `Geometry.setPoints`
 /// gives each one its slot through `AttributeBindings`.
@@ -103,9 +99,6 @@ public struct Points: Equatable {
     /// The attributes as declared, position first.
     public let attributes: ContiguousArray<(key: AttributeName, attribute: PublishedAttribute)>
     public let position: PublishedAttribute
-    public let topology: PointTopology
-    /// The topology's indices, made once: strips with a restart between each, or the index list.
-    public let elements: ElementBuffer?
     public let bounds: PointsBounds
     /// Where a GPU pass wrote how many of these points to draw, as `MTLDrawPrimitivesIndirectArguments`,
     /// for points whose count only the GPU knows; `count` is then their capacity. Nil draws `count`.
@@ -115,19 +108,10 @@ public struct Points: Equatable {
 
     public var count: Int { position.count }
 
-    /// An index list or strips with nothing in them: these points connect to nothing, so draw nothing.
-    public var drawsNothing: Bool {
-        switch topology {
-            case .implicit: return false
-            case let .gpuStrips(strips): return strips.count == 0
-            case .indexed, .strips: return elements == nil
-        }
-    }
-
     /// Points with `attributes`, which must include `.position` and may each appear once. Every
     /// attribute has at least as many elements as there are positions. `drawArguments` gives a count a
-    /// GPU pass wrote, for implicit or GPU strip topology only.
-    public init(attributes: [(AttributeName, PublishedAttribute)], topology: PointTopology, bounds: PointsBounds,
+    /// GPU pass wrote.
+    public init(attributes: [(AttributeName, PublishedAttribute)], bounds: PointsBounds,
                 drawArguments: PointsDrawArguments? = nil) throws {
         guard let position = attributes.first(where: { $0.0 == .position })?.1 else { throw PointsError.missingPosition }
         guard attributes.filter({ $0.0 == .position }).count == 1 else { throw PointsError.duplicateAttribute(.position) }
@@ -155,15 +139,7 @@ public struct Points: Equatable {
 
         self.attributes = declared
         self.position = position
-        self.topology = topology
-        self.elements = try Self.makeElements(for: topology, pointCount: position.count)
         self.bounds = bounds
-        if drawArguments != nil {
-            switch topology {
-                case .implicit, .gpuStrips: break
-                default: throw PointsError.drawArgumentsNeedImplicitTopology
-            }
-        }
         self.drawArguments = drawArguments
         self.version = PublishedVersion.next()
     }
@@ -172,8 +148,6 @@ public struct Points: Equatable {
     public init(position: PublishedAttribute, bounds: PointsBounds) {
         self.attributes = [(.position, position)]
         self.position = position
-        self.topology = .implicit
-        self.elements = nil
         self.bounds = bounds
         self.drawArguments = nil
         self.version = PublishedVersion.next()
@@ -194,49 +168,40 @@ public struct Points: Equatable {
     public static func == (lhs: Points, rhs: Points) -> Bool {
         lhs.version == rhs.version
     }
-
-    /// Restarts a strip primitive: Metal begins a new strip after this index.
-    static let stripRestartIndex = UInt32.max
-
-    private static func makeElements(for topology: PointTopology, pointCount: Int) throws -> ElementBuffer? {
-        var indices = ContiguousArray<UInt32>()
-        switch topology {
-            case .implicit:
-                return nil
-            case let .gpuStrips(strips):
-                return strips.elements
-            case let .indexed(given):
-                guard given.allSatisfy({ Int($0) < pointCount }) else { throw PointsError.topologyOutOfRange }
-                indices = given
-            case let .strips(strips):
-                var previousEnd = 0
-                for strip in strips {
-                    guard strip.range.lowerBound >= 0, strip.range.upperBound <= pointCount else { throw PointsError.topologyOutOfRange }
-                    guard !strip.range.isEmpty else { continue }
-                    // In order and apart, so each point belongs to one strip, as tessellation needs.
-                    guard strip.range.lowerBound >= previousEnd else { throw PointsError.stripsOutOfOrder }
-                    previousEnd = strip.range.upperBound
-                    if !indices.isEmpty { indices.append(stripRestartIndex) }
-                    indices.append(contentsOf: strip.range.map { UInt32($0) })
-                    if strip.closed, strip.range.count > 2 { indices.append(UInt32(strip.range.lowerBound)) }
-                }
-        }
-        guard !indices.isEmpty else { return nil }
-        let storage = PointIndexStorage(indices)
-        return ElementBuffer(type: .uint32, data: UnsafeMutableRawPointer(storage.indices.baseAddress), count: indices.count, source: storage)
-    }
 }
 
-/// Owns the memory an element buffer reads its indices from, for as long as the buffer keeps it.
-private final class PointIndexStorage {
-    let indices: UnsafeMutableBufferPointer<UInt32>
-
-    init(_ values: ContiguousArray<UInt32>) {
-        indices = .allocate(capacity: values.count)
-        _ = indices.initialize(from: values)
+public extension Points {
+    /// The strokes these points draw, read on the CPU: each starts at the first point and wherever
+    /// `.strokeStart` is nonzero, and runs to the point before the next start. A stroke of four or
+    /// more points whose last has its first's exact position (bit for bit) is closed, and leaves that
+    /// repeat out of its range; `closesAll` closes the rest. Nil when the CPU can't read the positions,
+    /// or `.strokeStart` when present (see `PublishedAttribute.isCPUWritten`).
+    func strokeRanges(closesAll: Bool) -> [(range: Range<Int>, closed: Bool)]? {
+        guard let positions = position.cpuFloats(components: 3) else { return nil }
+        guard count > 0 else { return [] }
+        var starts = [0]
+        if let strokeStart = attribute(.strokeStart) {
+            guard let flags = strokeStart.cpuBytes() else { return nil }
+            for index in 1 ..< count where flags[index] != 0 { starts.append(index) }
+        }
+        var ranges: [(range: Range<Int>, closed: Bool)] = []
+        ranges.reserveCapacity(starts.count)
+        for (strokeIndex, start) in starts.enumerated() {
+            let end = strokeIndex + 1 < starts.count ? starts[strokeIndex + 1] : count
+            let last = end - 1
+            let repeatsFirst = end - start >= 4 && (0 ..< 3).allSatisfy {
+                positions[start * 3 + $0].bitPattern == positions[last * 3 + $0].bitPattern
+            }
+            ranges.append(repeatsFirst ? (start ..< last, true) : (start ..< end, closesAll))
+        }
+        return ranges
     }
 
-    deinit {
-        indices.deallocate()
+    /// How many strokes these points draw at most, without reading them on the GPU: one without
+    /// `.strokeStart`, its starts when the CPU can read it, else one per point.
+    var strokeCapacity: Int {
+        guard let strokeStart = attribute(.strokeStart) else { return min(count, 1) }
+        guard let flags = strokeStart.cpuBytes() else { return count }
+        return min(count, 1) + flags.dropFirst().reduce(0) { $0 + ($1 != 0 ? 1 : 0) }
     }
 }
