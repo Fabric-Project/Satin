@@ -1,5 +1,15 @@
 # Satin 2.0 Changelog
 
+## Instanced meshes: fewer passes, merged loads
+
+- Instance matrices from transforms (`setInstanceTransforms`) settle: once the transforms, world and placement match the frame before, the matrices and draw arguments are made once into a buffer of the mesh's own and later frames encode nothing for them. A mesh encoded more than once a frame, as in an Iterator, makes them each time, as before.
+- Every instanced mesh's matrices and draw arguments now encode into one compute pass per preparation, shared through `EncodingContext.sharedComputeEncoder()`, rather than a pass per mesh. Reading `EncodingContext.commandBuffer` ends the shared pass, so an encoder made from it is still the only one open. A caller of `SubmissionBuilder.encodingContext(commandBuffer:)` calls `endSharedComputeEncoding()` once everything has encoded.
+- `loadAnimatedAsset(instanced: true, mergeStaticMeshes: true)` merges, each merged mesh an `InstancedMesh` of one instance; merging was ignored for instanced loads.
+
+## Easings agree on the CPU and GPU
+
+- `Easing.metal` computes each curve with the same formula as Swift's `Easing.function`, named `ease` plus the case's name (`easeLinear`, `easeInOutSine`, ...); `Easing.metalFunctionName` gives that name. Before, the Metal curves had their own names and formulas, some of which differed from Swift's, and four-argument `(t, b, c, d)` variants. The file is include-guarded (`SATIN_EASING_METAL`).
+
 ## Polyhedra
 
 - `PolyhedronGeometry` draws flat-faced solids: the five Platonic solids (`PolyhedronShape.tetrahedron`, `.cube`, `.octahedron`, `.dodecahedron`, `.icosahedron`), every corner on a sphere of `radius`, and n-sided `.prism`, `.antiprism`, `.pyramid` and `.bipyramid` (3–256 sides), rings at `radius` and `height` along y. With `flatFaces`, the default, every face has its own corners, its normal and texture coordinates laid out in its plane; without, each corner is one vertex with its faces' averaged normal and spherical texture coordinates, so the vertices are the corners and the uint32 indices the real faces. Built in Swift; no SatinCore generator.

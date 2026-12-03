@@ -226,7 +226,9 @@ open class PostProcessRenderEncoder {
         }
         mesh.update()
         if let commandBuffer = preparationCommandBuffer {
-            try mesh.encode(in: EncodingContext(commandBuffer: commandBuffer, frame: frame, views: views, recorder: recorder))
+            let encodingContext = EncodingContext(commandBuffer: commandBuffer, frame: frame, views: views, recorder: recorder)
+            defer { encodingContext.endSharedComputeEncoding() }
+            try mesh.encode(in: encodingContext)
         }
         mesh.beginOccurrence(frame: frame)
         let packets = try recorder.record(mesh, renderContext: renderContext, pass: .color, materialPass: .all, views: views)

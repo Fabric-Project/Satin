@@ -85,12 +85,8 @@ public enum GPUInstanceTransforms {
                                          uint id [[thread_position_in_grid]]) {
         if (id >= u.capacity) { return; }
         const uint live = u.hasGPUCount != 0 ? min(gpuCount[0], u.capacity) : u.capacity;
-        if (id >= live) {
-            instances[id].modelMatrix = float4x4(0.0);
-            instances[id].normalMatrix = float3x3(0.0);
-            instances[id].previousModelMatrix = float4x4(0.0);
-            return;
-        }
+        // Indirect draws consume only the live prefix. Leave unused capacity untouched.
+        if (id >= live) { return; }
         device const float *m = (device const float *)(transforms + u.offset + id * u.stride);
         const float4x4 transform = float4x4(float4(m[0], m[1], m[2], m[3]), float4(m[4], m[5], m[6], m[7]),
                                             float4(m[8], m[9], m[10], m[11]), float4(m[12], m[13], m[14], m[15]));

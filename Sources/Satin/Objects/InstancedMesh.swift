@@ -79,8 +79,87 @@ public class InstancedMesh: Mesh {
     /// `encode(in:)` runs before the occurrence begins, so it keeps its own.
     private var gpuTransformMotion = MotionHistory<GPUTransformHistory>()
 
-    /// A GPU-written count of instances leaves the bounds unknown, so this mesh is never culled.
-    override public var cullingBoundsAreKnown: Bool { gpuTransforms == nil && super.cullingBoundsAreKnown }
+    /// What one set of indirect draw arguments is made from: the elements' index or vertex count,
+    /// and the geometry's own GPU-written arguments, if any.
+    private struct DrawArgumentsSource {
+        let count: Int
+        let geometryArguments: MTLBuffer?
+        let geometryArgumentsOffset: Int
+
+        func isSame(as other: DrawArgumentsSource) -> Bool {
+            count == other.count && geometryArguments === other.geometryArguments && geometryArgumentsOffset == other.geometryArgumentsOffset
+        }
+    }
+
+    /// Matrices and draw arguments kept across frames in a buffer of the mesh's own, made once the
+    /// transforms settle: the same source, world and coordinate transform as the frame before, so
+    /// each instance's previous matrix is its current one and the result no longer changes. A still
+    /// mesh then encodes no work. Kept only for a mesh encoded once a frame, as each of an
+    /// Iterator's occurrences has its own world.
+    private struct SettledInstances {
+        let source: GPUTransformSource
+        let world: simd_float4x4
+        let elements: ContiguousArray<DrawArgumentsSource>
+        let buffer: MTLBuffer
+        let drawArguments: ContiguousArray<(buffer: MTLBuffer, offset: Int)>
+    }
+    private var settledInstances: SettledInstances?
+    private var drawArgumentsSources = ContiguousArray<DrawArgumentsSource>()
+    /// How many times `encode(in:)` ran in the frame it last ran in, and the frame before it.
+    private var encodeFrameNumber: Int?
+    private var encodesThisFrame = 0
+    private var encodesLastFrame = 0
+
+    /// The same transforms, count, live count and placement: the same matrices for the same world.
+    private static func isSame(_ lhs: GPUTransformSource, _ rhs: GPUTransformSource) -> Bool {
+        let sameLiveCount: Bool
+        switch (lhs.liveCount, rhs.liveCount) {
+            case (nil, nil): sameLiveCount = true
+            case let (left?, right?): sameLiveCount = left.isSameRecord(as: right)
+            default: sameLiveCount = false
+        }
+        return lhs.transforms === rhs.transforms && lhs.capacity == rhs.capacity && sameLiveCount
+            && lhs.coordinateTransform == rhs.coordinateTransform
+    }
+
+    /// The instances' bounds in the mesh's space, from transforms the CPU wrote, and the geometry
+    /// bounds they were measured from: measured again only when either changes.
+    private var gpuTransformBounds: (geometryBounds: Bounds, bounds: Bounds)?
+
+    /// Transforms the CPU wrote, with a count it knows, are read once for the bounds, so the mesh
+    /// culls as one with matrices does. A GPU-written count, or transforms a GPU pass wrote, leave
+    /// the bounds unknown, so the mesh is never culled.
+    override public var cullingBoundsAreKnown: Bool {
+        guard let gpuTransforms else { return super.cullingBoundsAreKnown }
+        return gpuTransforms.liveCount == nil && gpuTransforms.transforms.isCPUWritten && super.cullingBoundsAreKnown
+    }
+
+    /// The union of the geometry's bounds under each instance's matrix in the mesh's space,
+    /// inverse(C) × transform × C, from transforms the CPU wrote; nil for any other.
+    private func knownGPUTransformBounds(_ source: GPUTransformSource) -> Bounds? {
+        guard source.liveCount == nil, source.transforms.isCPUWritten else { return nil }
+        let geometryBounds = bounds
+        if let cached = gpuTransformBounds,
+           cached.geometryBounds.min == geometryBounds.min, cached.geometryBounds.max == geometryBounds.max {
+            return cached.bounds
+        }
+        let layout = source.transforms.layout
+        let contents = UnsafeRawPointer(source.transforms.buffer.contents())
+        let inverse = source.coordinateTransform.inverse
+        var result = createBounds()
+        for index in 0 ..< source.capacity {
+            let transform = contents.loadUnaligned(fromByteOffset: layout.byteOffset + index * layout.byteStride, as: simd_float4x4.self)
+            result = mergeBounds(result, transformBounds(geometryBounds, inverse * transform * source.coordinateTransform))
+        }
+        gpuTransformBounds = (geometryBounds, result)
+        return result
+    }
+
+    /// The instances need draw arguments the GPU writes only when a GPU pass wrote a count: the
+    /// instances', or the geometry's own. Otherwise they draw directly, every one of `capacity`.
+    private func needsIndirectDraws(_ source: GPUTransformSource) -> Bool {
+        source.liveCount != nil || geometry.indexedDrawArguments != nil || geometry.drawArguments != nil
+    }
 
     public init(context: Context, label: String = "Instanced Mesh", geometry: Geometry, material: Material?, count: Int) {
 
@@ -112,12 +191,17 @@ public class InstancedMesh: Mesh {
               capacity == 0 || capacity - 1 <= (Int(UInt32.max) - layout.byteOffset) / layout.byteStride
         else { throw GPUInstanceTransforms.TransformError.unsupportedLayout }
         gpuTransforms = GPUTransformSource(transforms: transforms, capacity: capacity, liveCount: liveCount, pipelines: pipelines, coordinateTransform: coordinateTransform)
+        // Settled matrices of the same transforms stay: the same source makes the same matrices.
         gpuInstanceSnapshot = nil
+        gpuTransformBounds = nil
+        updateLocalBounds = true
     }
 
     public func setInstanceMatrices(_ matrices: [simd_float4x4]) {
         gpuTransforms = nil
         gpuInstanceSnapshot = nil
+        settledInstances = nil
+        gpuTransformBounds = nil
         gpuTransformMotion.reset()
         gpuDrawArguments.removeAll(keepingCapacity: true)
 
@@ -166,6 +250,7 @@ public class InstancedMesh: Mesh {
         super.resetMotion()
         motionHistory.reset()
         gpuTransformMotion.reset()
+        settledInstances = nil
         instanceSnapshot = nil
     }
 
@@ -341,82 +426,141 @@ public class InstancedMesh: Mesh {
 
     
     /// Makes the instances' matrices from `gpuTransforms` on the GPU for this recording, before any
-    /// of its passes draw, in the arena they draw from.
+    /// of its passes draw, in the arena they draw from; or, once they settle, in a buffer of the
+    /// mesh's own, which later frames draw from with no work while they stay settled. Every mesh
+    /// encodes into the context's shared compute encoder, so a model's parts take one pass.
     override public func encode(in context: EncodingContext) throws {
         gpuInstanceSnapshot = nil
         gpuDrawArguments.removeAll(keepingCapacity: true)
         try super.encode(in: context)
-        if let gpuTransforms {
-            gpuTransformMotion.beginOccurrence(frameNumber: context.frame.frameNumber)
-            let world = worldMatrix * gpuTransforms.coordinateTransform.inverse
-            let previous = gpuTransformMotion.record(GPUTransformHistory(source: gpuTransforms, world: world))
-            guard gpuTransforms.capacity > 0 else { return }
-            let slice = try context.allocate(length: MemoryLayout<InstanceMatrixUniforms>.stride * gpuTransforms.capacity)
-            guard let encoder = context.commandBuffer.makeComputeCommandEncoder() else { throw GPUInstanceTransforms.TransformError.encodingFailed }
-            let layout = gpuTransforms.transforms.layout
-            var uniforms = GPUInstanceTransforms.Uniforms(worldMatrix: world,
-                                                          previousWorldMatrix: previous.world,
-                                                          coordinateTransform: gpuTransforms.coordinateTransform,
-                                                          previousCoordinateTransform: previous.source.coordinateTransform,
-                                                          capacity: UInt32(gpuTransforms.capacity),
-                                                          stride: UInt32(layout.byteStride),
-                                                          offset: UInt32(layout.byteOffset),
-                                                          hasGPUCount: gpuTransforms.liveCount == nil ? 0 : 1,
-                                                          previousCapacity: UInt32(previous.source.capacity),
-                                                          previousStride: UInt32(previous.source.transforms.layout.byteStride),
-                                                          previousOffset: UInt32(previous.source.transforms.layout.byteOffset),
-                                                          previousHasGPUCount: previous.source.liveCount == nil ? 0 : 1)
-            let pipeline = gpuTransforms.pipelines.transforms
-            encoder.label = "Instance Transforms"
-            encoder.setComputePipelineState(pipeline)
-            encoder.setBuffer(gpuTransforms.transforms.buffer, offset: 0, index: 0)
-            encoder.setBuffer(slice.buffer, offset: slice.offset, index: 1)
-            encoder.setBytes(&uniforms, length: MemoryLayout<GPUInstanceTransforms.Uniforms>.stride, index: 2)
-            // Without a GPU count, the transforms stand in; the kernel never reads them as one.
-            encoder.setBuffer(gpuTransforms.liveCount?.buffer ?? gpuTransforms.transforms.buffer,
-                              offset: gpuTransforms.liveCount?.offset ?? 0, index: 3)
-            encoder.setBuffer(previous.source.transforms.buffer, offset: 0, index: 4)
-            encoder.setBuffer(previous.source.liveCount?.buffer ?? previous.source.transforms.buffer,
-                              offset: previous.source.liveCount?.offset ?? 0, index: 5)
-            encoder.dispatchThreads(MTLSize(width: gpuTransforms.capacity, height: 1, depth: 1),
-                                    threadsPerThreadgroup: MTLSize(width: min(pipeline.maxTotalThreadsPerThreadgroup, 64), height: 1, depth: 1))
-            encoder.endEncoding()
-            gpuInstanceSnapshot = (slice.buffer, slice.offset, context.recorder.storage.leaseToken)
+        guard let gpuTransforms else {
+            settledInstances = nil
+            return
+        }
+
+        let frameNumber = context.frame.frameNumber
+        if encodeFrameNumber != frameNumber {
+            encodesLastFrame = encodeFrameNumber == frameNumber - 1 ? encodesThisFrame : 0
+            encodesThisFrame = 0
+            encodeFrameNumber = frameNumber
+        }
+        encodesThisFrame += 1
+
+        gpuTransformMotion.beginOccurrence(frameNumber: frameNumber)
+        let world = worldMatrix * gpuTransforms.coordinateTransform.inverse
+        let previous = gpuTransformMotion.record(GPUTransformHistory(source: gpuTransforms, world: world))
+        guard gpuTransforms.capacity > 0 else { return }
+
+        drawArgumentsSources.removeAll(keepingCapacity: true)
+        if needsIndirectDraws(gpuTransforms) {
             if submeshes.isEmpty {
-                try prepareDrawArguments(for: geometry, source: gpuTransforms, context: context)
+                drawArgumentsSources.append(try drawArgumentsSource(for: geometry))
             } else {
                 for submesh in submeshes {
-                    try prepareDrawArguments(for: submesh.geometry, source: gpuTransforms, context: context)
+                    drawArgumentsSources.append(try drawArgumentsSource(for: submesh.geometry))
                 }
             }
         }
+
+        let leaseToken = context.recorder.storage.leaseToken
+        let settles = encodesThisFrame == 1 && encodesLastFrame == 1
+            && Self.isSame(previous.source, gpuTransforms) && previous.world == world
+        guard settles else {
+            settledInstances = nil
+            let matrices = try context.allocate(length: MemoryLayout<InstanceMatrixUniforms>.stride * gpuTransforms.capacity)
+            let encoder = try context.sharedComputeEncoder()
+            encodeMatrices(gpuTransforms, previous: previous, world: world, into: matrices, encoder: encoder)
+            gpuInstanceSnapshot = (matrices.buffer, matrices.offset, leaseToken)
+            for source in drawArgumentsSources {
+                let arguments = try context.allocate(length: MemoryLayout<MTLDrawIndexedPrimitivesIndirectArguments>.stride)
+                encodeDrawArguments(source, transforms: gpuTransforms, into: arguments, encoder: encoder)
+                gpuDrawArguments.append(arguments)
+            }
+            return
+        }
+
+        if let settled = settledInstances, Self.isSame(settled.source, gpuTransforms), settled.world == world,
+           settled.elements.count == drawArgumentsSources.count,
+           zip(settled.elements, drawArgumentsSources).allSatisfy({ $0.isSame(as: $1) }) {
+            gpuInstanceSnapshot = (settled.buffer, 0, leaseToken)
+            gpuDrawArguments.append(contentsOf: settled.drawArguments)
+            return
+        }
+
+        // A new buffer each time they settle: an earlier one may still be in a frame the GPU draws.
+        let matricesLength = MemoryLayout<InstanceMatrixUniforms>.stride * gpuTransforms.capacity
+        let argumentsStride = MemoryLayout<MTLDrawIndexedPrimitivesIndirectArguments>.stride
+        let buffer = try self.context.gpuAllocator.makeBuffer(length: matricesLength + argumentsStride * drawArgumentsSources.count,
+                                                         memoryClass: .gpuOnly, label: "\(label) Settled Instances")
+        let encoder = try context.sharedComputeEncoder()
+        encodeMatrices(gpuTransforms, previous: previous, world: world, into: (buffer, 0), encoder: encoder)
+        var drawArguments = ContiguousArray<(buffer: MTLBuffer, offset: Int)>()
+        for (index, source) in drawArgumentsSources.enumerated() {
+            let arguments = (buffer: buffer, offset: matricesLength + argumentsStride * index)
+            encodeDrawArguments(source, transforms: gpuTransforms, into: arguments, encoder: encoder)
+            drawArguments.append(arguments)
+        }
+        settledInstances = SettledInstances(source: gpuTransforms, world: world, elements: drawArgumentsSources,
+                                            buffer: buffer, drawArguments: drawArguments)
+        gpuInstanceSnapshot = (buffer, 0, leaseToken)
+        gpuDrawArguments.append(contentsOf: drawArguments)
     }
 
-    private func prepareDrawArguments(for elements: Geometry, source: GPUTransformSource, context: EncodingContext) throws {
+    /// Each instance's model, normal and previous model matrices, from `source` in `world`.
+    private func encodeMatrices(_ source: GPUTransformSource, previous: GPUTransformHistory, world: simd_float4x4,
+                                into destination: (buffer: MTLBuffer, offset: Int), encoder: MTLComputeCommandEncoder) {
+        let layout = source.transforms.layout
+        var uniforms = GPUInstanceTransforms.Uniforms(worldMatrix: world,
+                                                      previousWorldMatrix: previous.world,
+                                                      coordinateTransform: source.coordinateTransform,
+                                                      previousCoordinateTransform: previous.source.coordinateTransform,
+                                                      capacity: UInt32(source.capacity),
+                                                      stride: UInt32(layout.byteStride),
+                                                      offset: UInt32(layout.byteOffset),
+                                                      hasGPUCount: source.liveCount == nil ? 0 : 1,
+                                                      previousCapacity: UInt32(previous.source.capacity),
+                                                      previousStride: UInt32(previous.source.transforms.layout.byteStride),
+                                                      previousOffset: UInt32(previous.source.transforms.layout.byteOffset),
+                                                      previousHasGPUCount: previous.source.liveCount == nil ? 0 : 1)
+        let pipeline = source.pipelines.transforms
+        encoder.setComputePipelineState(pipeline)
+        encoder.setBuffer(source.transforms.buffer, offset: 0, index: 0)
+        encoder.setBuffer(destination.buffer, offset: destination.offset, index: 1)
+        encoder.setBytes(&uniforms, length: MemoryLayout<GPUInstanceTransforms.Uniforms>.stride, index: 2)
+        // Without a GPU count, the transforms stand in; the kernel never reads them as one.
+        encoder.setBuffer(source.liveCount?.buffer ?? source.transforms.buffer, offset: source.liveCount?.offset ?? 0, index: 3)
+        encoder.setBuffer(previous.source.transforms.buffer, offset: 0, index: 4)
+        encoder.setBuffer(previous.source.liveCount?.buffer ?? previous.source.transforms.buffer,
+                          offset: previous.source.liveCount?.offset ?? 0, index: 5)
+        encoder.dispatchThreads(MTLSize(width: source.capacity, height: 1, depth: 1),
+                                threadsPerThreadgroup: MTLSize(width: min(pipeline.maxTotalThreadsPerThreadgroup, 64), height: 1, depth: 1))
+    }
+
+    /// What `elements`' draw arguments are made from.
+    private func drawArgumentsSource(for elements: Geometry) throws -> DrawArgumentsSource {
         guard geometry.tessellationDescriptor == nil else { throw GPUInstanceTransforms.TransformError.unsupportedGeometry }
         let indexed = elements.indexBuffer != nil
         let count = indexed ? elements.indexCount : geometry.vertexCount
         guard count <= Int(UInt32.max) else { throw GPUInstanceTransforms.TransformError.unsupportedLayout }
-        let geometryArguments: (buffer: MTLBuffer, offset: Int)?
         if elements === geometry, let indexedArguments = geometry.indexedDrawArguments, indexed {
-            geometryArguments = (indexedArguments.buffer, indexedArguments.offset)
-        } else if elements === geometry, let arguments = geometry.drawArguments, !indexed {
-            geometryArguments = (arguments.buffer, arguments.offset)
-        } else {
-            geometryArguments = nil
+            return DrawArgumentsSource(count: count, geometryArguments: indexedArguments.buffer, geometryArgumentsOffset: indexedArguments.offset)
         }
-        let arguments = try context.allocate(length: MemoryLayout<MTLDrawIndexedPrimitivesIndirectArguments>.stride)
-        guard let encoder = context.commandBuffer.makeComputeCommandEncoder() else { throw GPUInstanceTransforms.TransformError.encodingFailed }
-        encoder.label = "Instance Draw Arguments"
+        if elements === geometry, let arguments = geometry.drawArguments, !indexed {
+            return DrawArgumentsSource(count: count, geometryArguments: arguments.buffer, geometryArgumentsOffset: arguments.offset)
+        }
+        return DrawArgumentsSource(count: count, geometryArguments: nil, geometryArgumentsOffset: 0)
+    }
+
+    private func encodeDrawArguments(_ elements: DrawArgumentsSource, transforms source: GPUTransformSource,
+                                     into destination: (buffer: MTLBuffer, offset: Int), encoder: MTLComputeCommandEncoder) {
         encoder.setComputePipelineState(source.pipelines.arguments)
-        encoder.setBuffer(arguments.buffer, offset: arguments.offset, index: 0)
+        encoder.setBuffer(destination.buffer, offset: destination.offset, index: 0)
         encoder.setBuffer(source.liveCount?.buffer ?? source.transforms.buffer, offset: source.liveCount?.offset ?? 0, index: 1)
-        encoder.setBuffer(geometryArguments?.buffer ?? source.transforms.buffer, offset: geometryArguments?.offset ?? 0, index: 2)
-        var uniforms = SIMD4<UInt32>(UInt32(count), UInt32(source.capacity), geometryArguments == nil ? 0 : 1, source.liveCount == nil ? 0 : 1)
+        encoder.setBuffer(elements.geometryArguments ?? source.transforms.buffer, offset: elements.geometryArgumentsOffset, index: 2)
+        var uniforms = SIMD4<UInt32>(UInt32(elements.count), UInt32(source.capacity), elements.geometryArguments == nil ? 0 : 1,
+                                     source.liveCount == nil ? 0 : 1)
         encoder.setBytes(&uniforms, length: MemoryLayout<SIMD4<UInt32>>.stride, index: 3)
         encoder.dispatchThreads(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 1, height: 1, depth: 1))
-        encoder.endEncoding()
-        gpuDrawArguments.append(arguments)
     }
 
     override public func draw(in context: RenderableDrawContext) throws {
@@ -437,6 +581,9 @@ public class InstancedMesh: Mesh {
     // MARK: - Intersections
 
     override public func computeLocalBounds() -> Bounds {
+        if let gpuTransforms {
+            return knownGPUTransformBounds(gpuTransforms) ?? createBounds()
+        }
         var result = createBounds()
         for i in 0 ..< instanceCount {
             result = mergeBounds(result, transformBounds(bounds, getMatrixAt(index: i)))
@@ -446,8 +593,16 @@ public class InstancedMesh: Mesh {
 
     override public func computeWorldBounds() -> Bounds {
         var result = createBounds()
-        for i in 0 ..< instanceCount {
-            result = mergeBounds(result, transformBounds(bounds, getWorldMatrixAt(index: i)))
+        if let gpuTransforms {
+            // The instances' box in the mesh's space, boxed again in the world: never smaller
+            // than the instances, so nothing seen is culled.
+            if let instances = knownGPUTransformBounds(gpuTransforms) {
+                result = transformBounds(instances, worldMatrix)
+            }
+        } else {
+            for i in 0 ..< instanceCount {
+                result = mergeBounds(result, transformBounds(bounds, getWorldMatrixAt(index: i)))
+            }
         }
 
         for child in children {
