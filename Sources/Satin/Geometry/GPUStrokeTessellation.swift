@@ -13,34 +13,17 @@ import SatinCore
 /// Tessellates published points into stroke ribbons on the GPU, with no readback, as a best-effort
 /// match for `StrokeGeometry`: joins, caps, dots, trim, dashes, layering, texture modes and bent normals.
 ///
-/// Fifteen passes in one compute encoder. First, the strokes:
-/// - **Stroke bounds**, one thread per point: whether a stroke starts or ends there (`.strokeStart`).
-/// - **Measure blocks, sums and carries** (as below): each point's stroke's first and last point.
-/// - **Stroke records**, one thread per point: its stroke's first point, count and closing, so every
-///   later pass finds its stroke directly. A stroke of four or more points whose last has its first's
-///   exact position is closed, and leaves that repeat out.
-///
-/// Then the ribbons:
-/// 1. **Measure segments**, one thread per point: the length of the segment reaching it, and whether
-///    a run of points at one place starts or ends there.
-/// 2. **Measure blocks**, 256 points per threadgroup: running sums of those lengths, and the latest
-///    run start and end, within each block.
-/// 3. **Measure sums**, one thread: what the blocks before each block carry into it.
-/// 4. **Measure carries**, one thread per point: its scans across every block before it.
-/// 5. **Measure finish**, one thread per point: distance along its strip, and its previous and next
-///    point at another place, so repeated points join the line instead of breaking it; each strip's
-///    length.
-/// 6. **Offset**, one thread: each strip's offset along all of them, and their total length.
-/// 7. **Count**, one thread per point: exactly how many triangles the point draws.
-/// 8. **Scan blocks**, 256 points per threadgroup: each point's offset within its block.
-/// 9. **Scan sums**, one thread: each block's offset, and the draw's vertex count.
-/// 10. **Emit**, one thread per point: its triangles at its offset, with nothing in between.
+/// Fifteen passes in one compute encoder. First, `GPUStrokeMeasure`'s ten: the strokes, each
+/// point's distance along its strip, and its previous and next point at another place, so repeated
+/// points join the line instead of breaking it; each strip's length. Then the ribbons:
+/// 1. **Offset**, one thread: each strip's offset along all of them, and their total length.
+/// 2. **Count**, one thread per point: exactly how many triangles the point draws.
+/// 3. **Scan blocks**, 256 points per threadgroup: each point's offset within its block.
+/// 4. **Scan sums**, one thread: each block's offset, and the draw's vertex count.
+/// 5. **Emit**, one thread per point: its triangles at its offset, with nothing in between.
 ///
 /// Points a GPU pass counted (`Points.drawArguments`) stroke only that many: every pass reads the
 /// count and treats the points past it as in no strip.
-///
-/// Distances come from one running sum over every point, less the sum at the strip's start, so very
-/// long lines lose float precision far along them.
 ///
 /// A point draws the pieces of its segment to the next point that trim and dashes leave, each
 /// capped where it was cut, and its join where the line runs through it unbroken. The result is
@@ -54,49 +37,35 @@ import SatinCore
 /// of a turn; a segment draws at most `dashesPerSegment` dashes; Whole Path stretching runs the
 /// texture over the whole path untrimmed.
 public enum GPUStrokeTessellation {
-    /// The kernels `Pipelines(_:)` takes, in order.
+    /// The kernels `Pipelines(_:)` takes, in order: its own, then `GPUStrokeMeasure`'s.
     public static let functionNames = [
-        "measureSegmentsKernel", "scanMeasureBlocksKernel", "scanMeasureSumsKernel", "measureCarriesKernel", "measureFinishKernel",
         "offsetStrokeKernel", "countStrokeKernel", "scanStrokeBlocksKernel", "scanStrokeSumsKernel", "emitStrokeKernel",
-        "strokeBoundsKernel", "strokeRecordsKernel",
-    ]
+    ] + GPUStrokeMeasure.functionNames
 
     /// Points per threadgroup in the block scans; the kernels' must match.
-    static let scanBlockSize = 256
+    static let scanBlockSize = GPUStrokeMeasure.scanBlockSize
 
     public struct Pipelines {
-        let measureSegments: MTLComputePipelineState
-        let measureBlocks: MTLComputePipelineState
-        let measureSums: MTLComputePipelineState
-        let measureCarries: MTLComputePipelineState
-        let measureFinish: MTLComputePipelineState
         let offset: MTLComputePipelineState
         let count: MTLComputePipelineState
         let scanBlocks: MTLComputePipelineState
         let scanSums: MTLComputePipelineState
         let emit: MTLComputePipelineState
-        let strokeBounds: MTLComputePipelineState
-        let strokeRecords: MTLComputePipelineState
+        let measure: GPUStrokeMeasure.Pipelines
 
         /// The pipelines of `functionNames`, in that order; nil for another number, or a device that
         /// can't run a block of either scan in one threadgroup.
         public init?(_ pipelines: [MTLComputePipelineState]) {
             guard pipelines.count == GPUStrokeTessellation.functionNames.count,
-                  pipelines[1].maxTotalThreadsPerThreadgroup >= GPUStrokeTessellation.scanBlockSize,
-                  pipelines[7].maxTotalThreadsPerThreadgroup >= GPUStrokeTessellation.scanBlockSize
+                  pipelines[2].maxTotalThreadsPerThreadgroup >= GPUStrokeTessellation.scanBlockSize,
+                  let measure = GPUStrokeMeasure.Pipelines(pipelines[5...])
             else { return nil }
-            measureSegments = pipelines[0]
-            measureBlocks = pipelines[1]
-            measureSums = pipelines[2]
-            measureCarries = pipelines[3]
-            measureFinish = pipelines[4]
-            offset = pipelines[5]
-            count = pipelines[6]
-            scanBlocks = pipelines[7]
-            scanSums = pipelines[8]
-            emit = pipelines[9]
-            strokeBounds = pipelines[10]
-            strokeRecords = pipelines[11]
+            offset = pipelines[0]
+            count = pipelines[1]
+            scanBlocks = pipelines[2]
+            scanSums = pipelines[3]
+            emit = pipelines[4]
+            self.measure = measure
         }
     }
 
@@ -306,9 +275,6 @@ public enum GPUStrokeTessellation {
         var up: simd_float4
     }
 
-    /// Bytes in one stroke record: start, count, closed and a reserved UInt32 (`StrokeStrip`).
-    private static let strokeRecordLength = 4 * MemoryLayout<UInt32>.stride
-
     /// Encodes the ribbons for `points` into `commandBuffer` and returns them, or nil when there is
     /// nothing to draw. Strokes start at the first point and wherever `.strokeStart` is nonzero (see
     /// `Points.strokeRanges(closesAll:)`, which the CPU path follows). Each point's
@@ -358,22 +324,11 @@ public enum GPUStrokeTessellation {
         let colors = try allocator.makeBuffer(length: vertexCapacity * float4Stride, memoryClass: .gpuOnly, label: "Stroke Colors")
         let drawArguments = try allocator.makeBuffer(length: MemoryLayout<MTLDrawPrimitivesIndirectArguments>.stride, memoryClass: .gpuOnly,
                                                      label: "Stroke Draw Arguments")
-        // This frame's working storage: distances and distinct neighbors per point, strip measures,
-        // and the triangle counts and their offsets.
-        let distances = try allocator.makeBuffer(length: pointCount * MemoryLayout<Float>.stride, memoryClass: .gpuOnly, label: "Stroke Distances")
-        let stripMeasures = try allocator.makeBuffer(length: stripCount * float2Stride, memoryClass: .gpuOnly, label: "Stroke Strip Measures")
+        // This frame's working storage: the total length, and the triangle counts and their offsets.
         let total = try allocator.makeBuffer(length: MemoryLayout<Float>.stride, memoryClass: .gpuOnly, label: "Stroke Total Length")
         let counts = try allocator.makeBuffer(length: pointCount * uintStride, memoryClass: .gpuOnly, label: "Stroke Triangle Counts")
         let offsets = try allocator.makeBuffer(length: pointCount * uintStride, memoryClass: .gpuOnly, label: "Stroke Triangle Offsets")
         let blockSums = try allocator.makeBuffer(length: blockCount * uintStride, memoryClass: .gpuOnly, label: "Stroke Block Sums")
-        let previousDistinct = try allocator.makeBuffer(length: pointCount * uintStride, memoryClass: .gpuOnly, label: "Stroke Previous Points")
-        let nextDistinct = try allocator.makeBuffer(length: pointCount * uintStride, memoryClass: .gpuOnly, label: "Stroke Next Points")
-        // The measure scans' running sums and run flags, and each block's carry.
-        let prefix = try allocator.makeBuffer(length: pointCount * MemoryLayout<Float>.stride, memoryClass: .gpuOnly, label: "Stroke Running Lengths")
-        let runStarts = try allocator.makeBuffer(length: pointCount * uintStride, memoryClass: .gpuOnly, label: "Stroke Run Starts")
-        let runEnds = try allocator.makeBuffer(length: pointCount * uintStride, memoryClass: .gpuOnly, label: "Stroke Run Ends")
-        let measureBlocks = try allocator.makeBuffer(length: blockCount * 4 * uintStride, memoryClass: .gpuOnly, label: "Stroke Measure Blocks")
-        let strokeRecords = try allocator.makeBuffer(length: pointCount * strokeRecordLength, memoryClass: .gpuOnly, label: "Stroke Records")
 
         let bendAngle = options.bend * .pi / 2
         var uniforms = Uniforms(pointCount: UInt32(pointCount),
@@ -419,29 +374,32 @@ public enum GPUStrokeTessellation {
 
         guard let encoder = commandBuffer.makeComputeCommandEncoder() else { return nil }
         encoder.label = "Tessellate Strokes"
+        // The strokes and their measures first; their bindings are replaced below, keeping theirs.
+        guard let measures = try GPUStrokeMeasure.encode(points: points, closesAll: options.closesAll, pipelines: pipelines.measure,
+                                                         encoder: encoder, allocator: allocator)
+        else {
+            encoder.endEncoding()
+            return nil
+        }
         encoder.setBuffer(position.buffer, offset: 0, index: 0)
         // Unused inputs are bound to the positions, which the kernels never read as them.
         encoder.setBuffer(color?.buffer ?? position.buffer, offset: 0, index: 1)
         encoder.setBuffer(size?.buffer ?? position.buffer, offset: 0, index: 2)
-        encoder.setBuffer(strokeRecords, offset: 0, index: 3)
+        encoder.setBuffer(measures.records, offset: 0, index: 3)
         encoder.setBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 4)
         encoder.setBuffer(positions, offset: 0, index: 5)
         encoder.setBuffer(normals, offset: 0, index: 6)
         encoder.setBuffer(texcoords, offset: 0, index: 7)
         encoder.setBuffer(colors, offset: 0, index: 8)
-        encoder.setBuffer(distances, offset: 0, index: 9)
-        encoder.setBuffer(stripMeasures, offset: 0, index: 10)
+        encoder.setBuffer(measures.distances, offset: 0, index: 9)
+        encoder.setBuffer(measures.strokeMeasures, offset: 0, index: 10)
         encoder.setBuffer(total, offset: 0, index: 11)
         encoder.setBuffer(counts, offset: 0, index: 12)
         encoder.setBuffer(offsets, offset: 0, index: 13)
         encoder.setBuffer(blockSums, offset: 0, index: 14)
         encoder.setBuffer(drawArguments, offset: 0, index: 15)
-        encoder.setBuffer(previousDistinct, offset: 0, index: 16)
-        encoder.setBuffer(nextDistinct, offset: 0, index: 17)
-        encoder.setBuffer(prefix, offset: 0, index: 18)
-        encoder.setBuffer(runStarts, offset: 0, index: 19)
-        encoder.setBuffer(runEnds, offset: 0, index: 20)
-        encoder.setBuffer(measureBlocks, offset: 0, index: 21)
+        encoder.setBuffer(measures.previousDistinct, offset: 0, index: 16)
+        encoder.setBuffer(measures.nextDistinct, offset: 0, index: 17)
         // Points a GPU pass counted stroke only that many; the rest of their buffers may be unwritten.
         if let inputArguments = points.drawArguments {
             encoder.setBuffer(inputArguments.buffer, offset: inputArguments.offset, index: 22)
@@ -449,7 +407,6 @@ public enum GPUStrokeTessellation {
             encoder.setBuffer(position.buffer, offset: 0, index: 22)
         }
         encoder.setBuffer(orientation?.buffer ?? position.buffer, offset: 0, index: 23)
-        encoder.setBuffer(strokeStart?.buffer ?? position.buffer, offset: 0, index: 24)
 
         // A serial encoder runs the passes in order, each seeing the last one's writes.
         func dispatch(_ pipeline: MTLComputePipelineState, threads: Int) {
@@ -462,17 +419,6 @@ public enum GPUStrokeTessellation {
             encoder.dispatchThreadgroups(MTLSize(width: blockCount, height: 1, depth: 1),
                                          threadsPerThreadgroup: MTLSize(width: scanBlockSize, height: 1, depth: 1))
         }
-        // The strokes, through the measure scans, which the ribbons' measuring then reuses.
-        dispatch(pipelines.strokeBounds, threads: pointCount)
-        dispatchBlocks(pipelines.measureBlocks)
-        dispatch(pipelines.measureSums, threads: 1)
-        dispatch(pipelines.measureCarries, threads: pointCount)
-        dispatch(pipelines.strokeRecords, threads: pointCount)
-        dispatch(pipelines.measureSegments, threads: pointCount)
-        dispatchBlocks(pipelines.measureBlocks)
-        dispatch(pipelines.measureSums, threads: 1)
-        dispatch(pipelines.measureCarries, threads: pointCount)
-        dispatch(pipelines.measureFinish, threads: pointCount)
         dispatch(pipelines.offset, threads: 1)
         dispatch(pipelines.count, threads: pointCount)
         dispatchBlocks(pipelines.scanBlocks)
@@ -510,12 +456,9 @@ public enum GPUStrokeTessellation {
     }
 
     /// Joins: 0 miter, 1 bevel, 2 round (`Stroke.Join`). Caps: 0 butt, 1 square, 2 round (`Stroke.Cap`).
-    public static let source = """
+    public static let source = GPUStrokeMeasure.source + "\n" + """
     #include <metal_stdlib>
     using namespace metal;
-
-    #define STROKE_NONE 0xFFFFFFFFu
-    #define STROKE_SCAN_BLOCK 256u
 
     struct StrokeUniforms {
         uint pointCount;
@@ -561,13 +504,6 @@ public enum GPUStrokeTessellation {
         float4 up;
     };
 
-    struct StrokeStrip {
-        uint start;
-        uint count;
-        uint closed;
-        uint reserved;
-    };
-
     struct StrokeOutput {
         device float4 *positions;
         device float4 *normals;
@@ -608,8 +544,7 @@ public enum GPUStrokeTessellation {
     };
 
     static float3 rawPosition(device const uchar *data, constant StrokeUniforms &u, uint index) {
-        device const float *value = (device const float *)(data + u.positionOffset + index * u.positionStride);
-        return float3(value[0], value[1], value[2]);
+        return strokePosition(data, u.positionOffset, u.positionStride, index);
     }
 
     static float4 readColor(device const uchar *data, constant StrokeUniforms &u, uint index) {
@@ -748,245 +683,13 @@ public enum GPUStrokeTessellation {
         return 0.5 * u.width * scale;
     }
 
-    static bool samePlace(float3 a, float3 b) {
-        return distance(a, b) <= 1e-6;
-    }
-
-    // How many points are valid: all of them, or the count a GPU pass wrote, at most all of them.
     static uint activePointCount(constant StrokeUniforms &u, device const uint *gpuCount) {
-        return u.hasGPUCount != 0 ? min(gpuCount[0], u.pointCount) : u.pointCount;
+        return strokeActiveCount(u.hasGPUCount, u.pointCount, gpuCount);
     }
 
-    // The stroke holding point `id`, cut short at the last valid point, in `strip`; returns the index
-    // its measures are kept at, its first point's, or u.stripCount when none holds it. Every point's
-    // record is its stroke's (`strokeRecordsKernel`).
+    // The stroke holding point `id` (`strokeOf`); u.stripCount when none holds it.
     static uint stripOf(uint id, constant StrokeStrip *strips, constant StrokeUniforms &u, uint active, thread StrokeStrip &strip) {
-        strip = strips[id];
-        strip.closed = strip.closed != 0 || u.closesAll != 0;
-        const uint end = min(strip.start + strip.count, active);
-        strip.count = end > strip.start ? end - strip.start : 0;
-        return id >= strip.start && id < strip.start + strip.count ? strip.start : u.stripCount;
-    }
-
-    // Whether a stroke starts at point `id`: the first point, a point past the valid ones (each its
-    // own empty stroke), or one whose stroke start is nonzero.
-    static bool startsStroke(uint id, device const uchar *strokeStartData, constant StrokeUniforms &u, uint active) {
-        if (id == 0 || id >= active) { return true; }
-        return u.hasStrokeStarts != 0 && strokeStartData[u.strokeStartOffset + id * u.strokeStartStride] != 0;
-    }
-
-    // Strokes are found as the measure scans find runs: per point, its index where a stroke starts and,
-    // indexed back to front, its reversed index where one ends, with no lengths. The measure scans then
-    // carry the latest of each to every point.
-    kernel void strokeBoundsKernel(constant StrokeUniforms &u [[buffer(4)]],
-                                   device float *prefix [[buffer(18)]],
-                                   device uint *runStarts [[buffer(19)]],
-                                   device uint *runEnds [[buffer(20)]],
-                                   device const uint *gpuCount [[buffer(22)]],
-                                   device const uchar *strokeStartData [[buffer(24)]],
-                                   uint id [[thread_position_in_grid]]) {
-        if (id >= u.pointCount) { return; }
-        const uint active = activePointCount(u, gpuCount);
-        const uint reversed = u.pointCount - 1 - id;
-        prefix[id] = 0.0;
-        runStarts[id] = startsStroke(id, strokeStartData, u, active) ? id : 0;
-        const bool ends = id + 1 == u.pointCount || startsStroke(id + 1, strokeStartData, u, active);
-        runEnds[reversed] = ends ? reversed : 0;
-    }
-
-    // Each point's record: its stroke's first point and count, and whether it closes. A stroke of four
-    // or more points whose last has its first's exact position closes, and leaves that repeat out;
-    // the repeat is then in no stroke.
-    kernel void strokeRecordsKernel(device const uchar *positionData [[buffer(0)]],
-                                    device StrokeStrip *records [[buffer(3)]],
-                                    constant StrokeUniforms &u [[buffer(4)]],
-                                    device const uint *runStarts [[buffer(19)]],
-                                    device const uint *runEnds [[buffer(20)]],
-                                    device const uint *gpuCount [[buffer(22)]],
-                                    uint id [[thread_position_in_grid]]) {
-        if (id >= u.pointCount) { return; }
-        if (id >= activePointCount(u, gpuCount)) {
-            records[id] = StrokeStrip { id, 0, 0, 0 };
-            return;
-        }
-        const uint lastReversed = u.pointCount - 1;
-        const uint start = runStarts[id];
-        const uint last = lastReversed - runEnds[lastReversed - id];
-        uint count = last - start + 1;
-        uint closed = 0;
-        if (count >= 4 && all(as_type<uint3>(rawPosition(positionData, u, start)) == as_type<uint3>(rawPosition(positionData, u, last)))) {
-            count -= 1;
-            closed = 1;
-        }
-        records[id] = StrokeStrip { start, count, closed, 0 };
-    }
-
-    // One block of the measure scans: its segment lengths summed, and the latest run start and run
-    // end flagged in it.
-    struct StrokeMeasureBlock {
-        float length;
-        uint runStart;
-        uint runEnd;
-        uint reserved;
-    };
-
-    // Measuring runs as three scans over every point at once. Per point: the length of the segment
-    // that reaches it (0 at a strip's start), its index where a run of points at one place starts,
-    // and, indexed back to front, its reversed index where such a run ends. A strip's first point
-    // always starts a run and its last always ends one, so the max scans never cross a strip.
-    kernel void measureSegmentsKernel(device const uchar *positionData [[buffer(0)]],
-                                      constant StrokeStrip *strips [[buffer(3)]],
-                                      constant StrokeUniforms &u [[buffer(4)]],
-                                      device float *prefix [[buffer(18)]],
-                                      device uint *runStarts [[buffer(19)]],
-                                      device uint *runEnds [[buffer(20)]],
-                                      device const uint *gpuCount [[buffer(22)]],
-                                      uint id [[thread_position_in_grid]]) {
-        if (id >= u.pointCount) { return; }
-        const uint reversed = u.pointCount - 1 - id;
-        StrokeStrip strip;
-        const uint stripIndex = stripOf(id, strips, u, activePointCount(u, gpuCount), strip);
-        if (stripIndex >= u.stripCount) {
-            prefix[id] = 0.0;
-            runStarts[id] = id;
-            runEnds[reversed] = reversed;
-            return;
-        }
-        const uint last = strip.start + strip.count - 1;
-        const float3 here = rawPosition(positionData, u, id);
-        if (id == strip.start) {
-            prefix[id] = 0.0;
-            runStarts[id] = id;
-        } else {
-            const float3 before = rawPosition(positionData, u, id - 1);
-            prefix[id] = distance(before, here);
-            runStarts[id] = samePlace(before, here) ? 0 : id;
-        }
-        runEnds[reversed] = id == last || !samePlace(here, rawPosition(positionData, u, id + 1)) ? reversed : 0;
-    }
-
-    // Within each block of STROKE_SCAN_BLOCK: running sums of the lengths and running maxima of the
-    // run flags, in place, and each block's totals.
-    kernel void scanMeasureBlocksKernel(constant StrokeUniforms &u [[buffer(4)]],
-                                        device float *prefix [[buffer(18)]],
-                                        device uint *runStarts [[buffer(19)]],
-                                        device uint *runEnds [[buffer(20)]],
-                                        device StrokeMeasureBlock *blocks [[buffer(21)]],
-                                        uint id [[thread_position_in_grid]],
-                                        uint local [[thread_position_in_threadgroup]],
-                                        uint block [[threadgroup_position_in_grid]]) {
-        threadgroup float lengths[STROKE_SCAN_BLOCK];
-        threadgroup uint starts[STROKE_SCAN_BLOCK];
-        threadgroup uint ends[STROKE_SCAN_BLOCK];
-        const bool inside = id < u.pointCount;
-        lengths[local] = inside ? prefix[id] : 0.0;
-        starts[local] = inside ? runStarts[id] : 0;
-        ends[local] = inside ? runEnds[id] : 0;
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        for (uint stride = 1; stride < STROKE_SCAN_BLOCK; stride *= 2) {
-            const bool reaches = local >= stride;
-            const float length = reaches ? lengths[local - stride] : 0.0;
-            const uint start = reaches ? starts[local - stride] : 0;
-            const uint end = reaches ? ends[local - stride] : 0;
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-            lengths[local] += length;
-            starts[local] = max(starts[local], start);
-            ends[local] = max(ends[local], end);
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-        }
-        if (inside) {
-            prefix[id] = lengths[local];
-            runStarts[id] = starts[local];
-            runEnds[id] = ends[local];
-        }
-        if (local == STROKE_SCAN_BLOCK - 1) { blocks[block] = StrokeMeasureBlock { lengths[local], starts[local], ends[local], 0 }; }
-    }
-
-    // What the blocks before each block carry into it; one thread.
-    kernel void scanMeasureSumsKernel(constant StrokeUniforms &u [[buffer(4)]],
-                                      device StrokeMeasureBlock *blocks [[buffer(21)]],
-                                      uint id [[thread_position_in_grid]]) {
-        if (id != 0) { return; }
-        StrokeMeasureBlock carried = { 0.0, 0, 0, 0 };
-        for (uint block = 0; block < u.blockCount; block++) {
-            const StrokeMeasureBlock totals = blocks[block];
-            blocks[block] = carried;
-            carried.length += totals.length;
-            carried.runStart = max(carried.runStart, totals.runStart);
-            carried.runEnd = max(carried.runEnd, totals.runEnd);
-        }
-    }
-
-    // Each point's scans across all the blocks before it.
-    kernel void measureCarriesKernel(constant StrokeUniforms &u [[buffer(4)]],
-                                     device float *prefix [[buffer(18)]],
-                                     device uint *runStarts [[buffer(19)]],
-                                     device uint *runEnds [[buffer(20)]],
-                                     device const StrokeMeasureBlock *blocks [[buffer(21)]],
-                                     uint id [[thread_position_in_grid]]) {
-        if (id >= u.pointCount) { return; }
-        const StrokeMeasureBlock carried = blocks[id / STROKE_SCAN_BLOCK];
-        prefix[id] += carried.length;
-        runStarts[id] = max(runStarts[id], carried.runStart);
-        runEnds[id] = max(runEnds[id], carried.runEnd);
-    }
-
-    // Per point: distance along its strip (a closed strip's length includes its closing side), and
-    // its nearest previous and next point at another place, wrapping around a closed strip. The last
-    // point of each strip writes the strip's length.
-    kernel void measureFinishKernel(device const uchar *positionData [[buffer(0)]],
-                                    constant StrokeStrip *strips [[buffer(3)]],
-                                    constant StrokeUniforms &u [[buffer(4)]],
-                                    device float *distances [[buffer(9)]],
-                                    device float2 *stripMeasures [[buffer(10)]],
-                                    device uint *previousDistinct [[buffer(16)]],
-                                    device uint *nextDistinct [[buffer(17)]],
-                                    device const float *prefix [[buffer(18)]],
-                                    device const uint *runStarts [[buffer(19)]],
-                                    device const uint *runEnds [[buffer(20)]],
-                                    device const uint *gpuCount [[buffer(22)]],
-                                    uint id [[thread_position_in_grid]]) {
-        if (id >= u.pointCount) { return; }
-        StrokeStrip strip;
-        const uint stripIndex = stripOf(id, strips, u, activePointCount(u, gpuCount), strip);
-        if (stripIndex >= u.stripCount) {
-            distances[id] = 0.0;
-            previousDistinct[id] = STROKE_NONE;
-            nextDistinct[id] = STROKE_NONE;
-            return;
-        }
-        const uint start = strip.start;
-        const uint last = start + strip.count - 1;
-        const bool closed = strip.closed != 0 && strip.count > 2;
-        const uint lastReversed = u.pointCount - 1;
-
-        distances[id] = prefix[id] - prefix[start];
-        const uint runStart = runStarts[id];
-        uint previous = runStart > start ? runStart - 1 : STROKE_NONE;
-        const uint runEnd = lastReversed - runEnds[lastReversed - id];
-        uint next = runEnd < last ? runEnd + 1 : STROKE_NONE;
-
-        const float3 first = rawPosition(positionData, u, start);
-        const float3 lastPoint = rawPosition(positionData, u, last);
-        if (closed) {
-            // Points with nothing before them look back past the end; points with nothing after
-            // them look on past the start.
-            if (previous == STROKE_NONE) {
-                const uint lastRunStart = runStarts[last];
-                previous = !samePlace(lastPoint, first) ? last : (lastRunStart > start ? lastRunStart - 1 : STROKE_NONE);
-            }
-            if (next == STROKE_NONE) {
-                const uint firstRunEnd = lastReversed - runEnds[lastReversed - start];
-                next = !samePlace(first, lastPoint) ? start : (firstRunEnd < last ? firstRunEnd + 1 : STROKE_NONE);
-            }
-        }
-        previousDistinct[id] = previous;
-        nextDistinct[id] = next;
-
-        if (id == last) {
-            const float length = prefix[last] - prefix[start] + (closed ? distance(lastPoint, first) : 0.0);
-            stripMeasures[stripIndex] = float2(length, 0.0);
-        }
+        return strokeOf(id, strips, u.closesAll, u.stripCount, active, strip);
     }
 
     // Each strip's offset along all of them, and their total length; one thread.

@@ -49,6 +49,9 @@
 		7F1A00000000000000000031 /* GPUAllocator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F1A00000000000000000030 /* GPUAllocator.swift */; };
 		7F1A00000000000000000041 /* PublishedAttribute.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F1A00000000000000000040 /* PublishedAttribute.swift */; };
 		7F1A00000000000000000043 /* Points.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F1A00000000000000000042 /* Points.swift */; };
+		7F1A00000000000000000061 /* GPUPathFrames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F1A00000000000000000060 /* GPUPathFrames.swift */; };
+		7F1A00000000000000000063 /* GPUStrokeMeasure.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F1A00000000000000000062 /* GPUStrokeMeasure.swift */; };
+		7F1A00000000000000000065 /* GPUPathSweep.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F1A00000000000000000064 /* GPUPathSweep.swift */; };
 		7F1A00000000000000000045 /* GPUStrokeTessellation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F1A00000000000000000044 /* GPUStrokeTessellation.swift */; };
 		7F1A00000000000000000051 /* ViewFrustum.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F1A00000000000000000050 /* ViewFrustum.swift */; };
 		7F1A00000000000000000053 /* ShadowCasterRecording.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F1A00000000000000000052 /* ShadowCasterRecording.swift */; };
@@ -600,6 +603,9 @@
 		7F1A00000000000000000030 /* GPUAllocator.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GPUAllocator.swift; sourceTree = "<group>"; };
 		7F1A00000000000000000040 /* PublishedAttribute.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PublishedAttribute.swift; sourceTree = "<group>"; };
 		7F1A00000000000000000042 /* Points.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Points.swift; sourceTree = "<group>"; };
+		7F1A00000000000000000060 /* GPUPathFrames.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GPUPathFrames.swift; sourceTree = "<group>"; };
+		7F1A00000000000000000062 /* GPUStrokeMeasure.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GPUStrokeMeasure.swift; sourceTree = "<group>"; };
+		7F1A00000000000000000064 /* GPUPathSweep.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GPUPathSweep.swift; sourceTree = "<group>"; };
 		7F1A00000000000000000044 /* GPUStrokeTessellation.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GPUStrokeTessellation.swift; sourceTree = "<group>"; };
 		7F1A00000000000000000050 /* ViewFrustum.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ViewFrustum.swift; sourceTree = "<group>"; };
 		7F1A00000000000000000052 /* ShadowCasterRecording.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ShadowCasterRecording.swift; sourceTree = "<group>"; };
@@ -928,6 +934,9 @@
 				F2A0D0002FF0010000C0FFEE /* CycloramaGeometry.swift */,
 				5A1E00000000000000000008 /* StrokeGeometry.swift */,
 				7F1A00000000000000000042 /* Points.swift */,
+				7F1A00000000000000000060 /* GPUPathFrames.swift */,
+				7F1A00000000000000000062 /* GPUStrokeMeasure.swift */,
+				7F1A00000000000000000064 /* GPUPathSweep.swift */,
 				7F1A00000000000000000044 /* GPUStrokeTessellation.swift */,
 				5A1E0000000000000000B001 /* BezierPath.swift */,
 				66D7DDA82C06A24B00B5A6C8 /* ExtrudedRoundedRectGeometry.swift */,
@@ -1630,6 +1639,9 @@
 				F2A0D0012FF0010000C0FFEE /* CycloramaGeometry.swift in Sources */,
 				5A1E00000000000000000018 /* StrokeGeometry.swift in Sources */,
 				7F1A00000000000000000043 /* Points.swift in Sources */,
+				7F1A00000000000000000061 /* GPUPathFrames.swift in Sources */,
+				7F1A00000000000000000063 /* GPUStrokeMeasure.swift in Sources */,
+				7F1A00000000000000000065 /* GPUPathSweep.swift in Sources */,
 				7F1A00000000000000000045 /* GPUStrokeTessellation.swift in Sources */,
 				5A1E0000000000000000B002 /* BezierPath.swift in Sources */,
 				E101A8ED2C070E8E0055FABA /* ExtrudedRoundedRectGeometry.swift in Sources */,

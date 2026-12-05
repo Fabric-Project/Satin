@@ -78,26 +78,6 @@ inline float3 calculateProjectorContribution(
 #endif
 
 #if defined(DIRECT_SHADOW_COUNT) && defined(DIRECT_SHADOW_TEXTURE_COUNT)
-// How wide one texel of a shadow map is in world units at `worldPosition`: the map's width
-// across its clip space, scaled by depth for a perspective map.
-inline float shadowTexelWorldSize(float4x4 shadowMatrix, float3 worldPosition, float textureWidth) {
-    const float4 clip = shadowMatrix * float4(worldPosition, 1.0);
-    const float3 clipXPerWorld = float3(shadowMatrix[0].x, shadowMatrix[1].x, shadowMatrix[2].x);
-    return 2.0 * abs(clip.w) / max(length(clipXPerWorld) * textureWidth, 1e-6);
-}
-
-// The point a surface reads its shadow at: moved along its normal by the shadow's normal bias, plus
-// a texel and the filter's reach in texels, so the filter's farthest samples still fall in front of
-// the surface's own depth on slopes, instead of the surface shadowing itself in speckles.
-inline float3 shadowReceiverPosition(float4x4 shadowMatrix, float textureWidth, ShadowData shadow,
-                                     float3 worldPosition, float3 surfaceNormal) {
-    const float normalLength = length(surfaceNormal);
-    const float3 normal = normalLength > 1e-6 ? surfaceNormal / normalLength : float3(0.0);
-    const float filterReach = max(shadow.parameters.w, 0.0) + 1.0;
-    const float texelOffset = shadowTexelWorldSize(shadowMatrix, worldPosition, textureWidth) * filterReach;
-    return worldPosition + normal * (shadow.parameters.z + texelOffset);
-}
-
 inline float calculateDirectShadow(
     const LightData light,
     constant ShadowData *shadowData,
@@ -115,11 +95,12 @@ inline float calculateDirectShadow(
     int matrixIndex = int(shadow.indices.y);
     int textureIndex = int(shadow.indices.x);
     const int viewCount = int(shadow.indices.z);
+    const float3 biasedPosition = worldPosition + surfaceNormal * shadow.parameters.z;
 
     constexpr sampler shadowSampler(coord::normalized, address::clamp_to_edge, filter::linear, compare_func::greater_equal);
 
     if (viewCount > 1) {
-        const int faceIndex = getPointShadowFace(worldPosition + surfaceNormal * shadow.parameters.z - light.position.xyz);
+        const int faceIndex = getPointShadowFace(biasedPosition - light.position.xyz);
         matrixIndex += faceIndex;
         textureIndex += faceIndex;
         if (matrixIndex >= DIRECT_SHADOW_TEXTURE_COUNT || textureIndex >= DIRECT_SHADOW_TEXTURE_COUNT) {
@@ -127,9 +108,7 @@ inline float calculateDirectShadow(
         }
     }
 
-    const float4x4 shadowMatrix = shadowMatrices[matrixIndex];
-    const float3 receiver = shadowReceiverPosition(shadowMatrix, float(shadowTextures[textureIndex].get_width()), shadow,
-                                                   worldPosition, surfaceNormal);
-    return calculateShadow(shadowMatrix * float4(receiver, 1.0), shadowTextures[textureIndex], shadow, shadowSampler);
+    const float4 shadowCoord = shadowMatrices[matrixIndex] * float4(biasedPosition, 1.0);
+    return calculateShadow(shadowCoord, shadowTextures[textureIndex], shadow, shadowSampler);
 }
 #endif
