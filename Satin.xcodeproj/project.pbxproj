@@ -182,6 +182,10 @@
 		E101A8F22C070E8E0055FABA /* ParametricGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D7DDAD2C06A24B00B5A6C8 /* ParametricGeometry.swift */; };
 		E101A8F32C070E8E0055FABA /* PlaneGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D7DDAE2C06A24B00B5A6C8 /* PlaneGeometry.swift */; };
 		E101A8F42C070E8E0055FABA /* PointGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D7DDAF2C06A24B00B5A6C8 /* PointGeometry.swift */; };
+		AF06C1F9588A47DBE8782F8A /* PolyhedronGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E8AA8B26175DE4EB8DF4AE4 /* PolyhedronGeometry.swift */; };
+		155CE94166FD48A01CF44FB8 /* GPUIndexPreparation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C9E024E27ABCE502B530475 /* GPUIndexPreparation.swift */; };
+		207780A94891D9B854693A65 /* AttributeBindings.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0C28DF3F51B0A1E1695F8EC /* AttributeBindings.swift */; };
+		F048DEE4AFA16D21F549460B /* GeometrySnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CC20EC1C7D8EC3702DEB04F /* GeometrySnapshot.swift */; };
 		E101A8F52C070E8E0055FABA /* QuadGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D7DDB02C06A24B00B5A6C8 /* QuadGeometry.swift */; };
 		E101A8F62C070E8E0055FABA /* RoundedBoxGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D7DDB12C06A24B00B5A6C8 /* RoundedBoxGeometry.swift */; };
 		E101A8F72C070E8E0055FABA /* RoundedRectGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D7DDB22C06A24B00B5A6C8 /* RoundedRectGeometry.swift */; };
@@ -212,10 +216,13 @@
 		E101A9122C070E8E0055FABA /* SkyboxMaterial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D7DDCF2C06A24B00B5A6C8 /* SkyboxMaterial.swift */; };
 		E101A9132C070E8E0055FABA /* SourceMaterial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D7DDD02C06A24B00B5A6C8 /* SourceMaterial.swift */; };
 		E101A9142C070E8E0055FABA /* StandardMaterial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D7DDD12C06A24B00B5A6C8 /* StandardMaterial.swift */; };
+		DBD6ECC0DD53513B3098EFDD /* PointSprite.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F4B1D6C29358DDD453A70D5 /* PointSprite.swift */; };
+		33211492C2F76FA98C56A405 /* ShadowAlpha.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77380CE551C3B905601EA1E2 /* ShadowAlpha.swift */; };
 		E101A9152C070E8E0055FABA /* TextMaterial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D7DDD22C06A24B00B5A6C8 /* TextMaterial.swift */; };
 		E101A9162C070E8E0055FABA /* UVColorMaterial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D7DDD32C06A24B00B5A6C8 /* UVColorMaterial.swift */; };
 		E101A9172C070E8E0055FABA /* IBLScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D7DDD52C06A24B00B5A6C8 /* IBLScene.swift */; };
 		E101A9182C070E8E0055FABA /* InstancedMesh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D7DDD62C06A24B00B5A6C8 /* InstancedMesh.swift */; };
+		1BE7B52520012AD974E46DE5 /* GPUInstanceTransforms.swift in Sources */ = {isa = PBXBuildFile; fileRef = E27CF115B2F89CFD469C38EC /* GPUInstanceTransforms.swift */; };
 		E101A9192C070E8E0055FABA /* Submesh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D7DDD72C06A24B00B5A6C8 /* Submesh.swift */; };
 		E101A91A2C070E8E0055FABA /* AnyParameter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D7DDD92C06A24B00B5A6C8 /* AnyParameter.swift */; };
 		E101A91B2C070E8E0055FABA /* BoolParameter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D7DDDA2C06A24B00B5A6C8 /* BoolParameter.swift */; };
@@ -449,6 +456,10 @@
 		66D7DDAD2C06A24B00B5A6C8 /* ParametricGeometry.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ParametricGeometry.swift; sourceTree = "<group>"; };
 		66D7DDAE2C06A24B00B5A6C8 /* PlaneGeometry.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PlaneGeometry.swift; sourceTree = "<group>"; };
 		66D7DDAF2C06A24B00B5A6C8 /* PointGeometry.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PointGeometry.swift; sourceTree = "<group>"; };
+		8E8AA8B26175DE4EB8DF4AE4 /* PolyhedronGeometry.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PolyhedronGeometry.swift; sourceTree = "<group>"; };
+		0C9E024E27ABCE502B530475 /* GPUIndexPreparation.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GPUIndexPreparation.swift; sourceTree = "<group>"; };
+		E0C28DF3F51B0A1E1695F8EC /* AttributeBindings.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AttributeBindings.swift; sourceTree = "<group>"; };
+		6CC20EC1C7D8EC3702DEB04F /* GeometrySnapshot.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GeometrySnapshot.swift; sourceTree = "<group>"; };
 		66D7DDB02C06A24B00B5A6C8 /* QuadGeometry.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = QuadGeometry.swift; sourceTree = "<group>"; };
 		66D7DDB12C06A24B00B5A6C8 /* RoundedBoxGeometry.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = RoundedBoxGeometry.swift; sourceTree = "<group>"; };
 		66D7DDB22C06A24B00B5A6C8 /* RoundedRectGeometry.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = RoundedRectGeometry.swift; sourceTree = "<group>"; };
@@ -479,10 +490,13 @@
 		66D7DDCF2C06A24B00B5A6C8 /* SkyboxMaterial.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SkyboxMaterial.swift; sourceTree = "<group>"; };
 		66D7DDD02C06A24B00B5A6C8 /* SourceMaterial.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SourceMaterial.swift; sourceTree = "<group>"; };
 		66D7DDD12C06A24B00B5A6C8 /* StandardMaterial.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = StandardMaterial.swift; sourceTree = "<group>"; };
+		6F4B1D6C29358DDD453A70D5 /* PointSprite.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PointSprite.swift; sourceTree = "<group>"; };
+		77380CE551C3B905601EA1E2 /* ShadowAlpha.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ShadowAlpha.swift; sourceTree = "<group>"; };
 		66D7DDD22C06A24B00B5A6C8 /* TextMaterial.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = TextMaterial.swift; sourceTree = "<group>"; };
 		66D7DDD32C06A24B00B5A6C8 /* UVColorMaterial.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = UVColorMaterial.swift; sourceTree = "<group>"; };
 		66D7DDD52C06A24B00B5A6C8 /* IBLScene.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = IBLScene.swift; sourceTree = "<group>"; };
 		66D7DDD62C06A24B00B5A6C8 /* InstancedMesh.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = InstancedMesh.swift; sourceTree = "<group>"; };
+		E27CF115B2F89CFD469C38EC /* GPUInstanceTransforms.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GPUInstanceTransforms.swift; sourceTree = "<group>"; };
 		66D7DDD72C06A24B00B5A6C8 /* Submesh.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Submesh.swift; sourceTree = "<group>"; };
 		66D7DDD92C06A24B00B5A6C8 /* AnyParameter.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AnyParameter.swift; sourceTree = "<group>"; };
 		66D7DDDA2C06A24B00B5A6C8 /* BoolParameter.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = BoolParameter.swift; sourceTree = "<group>"; };
@@ -924,6 +938,10 @@
 				66D7DDAD2C06A24B00B5A6C8 /* ParametricGeometry.swift */,
 				66D7DDAE2C06A24B00B5A6C8 /* PlaneGeometry.swift */,
 				66D7DDAF2C06A24B00B5A6C8 /* PointGeometry.swift */,
+				8E8AA8B26175DE4EB8DF4AE4 /* PolyhedronGeometry.swift */,
+				0C9E024E27ABCE502B530475 /* GPUIndexPreparation.swift */,
+				E0C28DF3F51B0A1E1695F8EC /* AttributeBindings.swift */,
+				6CC20EC1C7D8EC3702DEB04F /* GeometrySnapshot.swift */,
 				66D7DDB02C06A24B00B5A6C8 /* QuadGeometry.swift */,
 				66D7DDB12C06A24B00B5A6C8 /* RoundedBoxGeometry.swift */,
 				66D7DDB22C06A24B00B5A6C8 /* RoundedRectGeometry.swift */,
@@ -974,6 +992,8 @@
 				66D7DDCF2C06A24B00B5A6C8 /* SkyboxMaterial.swift */,
 				66D7DDD02C06A24B00B5A6C8 /* SourceMaterial.swift */,
 				66D7DDD12C06A24B00B5A6C8 /* StandardMaterial.swift */,
+				6F4B1D6C29358DDD453A70D5 /* PointSprite.swift */,
+				77380CE551C3B905601EA1E2 /* ShadowAlpha.swift */,
 				66D7DDD22C06A24B00B5A6C8 /* TextMaterial.swift */,
 				F0B100012E06000200AAA002 /* SlugTextMaterial.swift */,
 				66D7DDD32C06A24B00B5A6C8 /* UVColorMaterial.swift */,
@@ -987,6 +1007,7 @@
 				E10D91982CBF713300107EE9 /* TessellationMesh.swift */,
 				66D7DDD52C06A24B00B5A6C8 /* IBLScene.swift */,
 				66D7DDD62C06A24B00B5A6C8 /* InstancedMesh.swift */,
+				E27CF115B2F89CFD469C38EC /* GPUInstanceTransforms.swift */,
 				66D7DDD72C06A24B00B5A6C8 /* Submesh.swift */,
 				66D7DEA72C06A24B00B5A6C8 /* IBLEnvironment.swift */,
 			);
@@ -1622,6 +1643,10 @@
 				E194F69A2D288A22009A5C25 /* RaycastOptions.swift in Sources */,
 				E194F69B2D288A22009A5C25 /* RaycastResult.swift in Sources */,
 				E101A8F42C070E8E0055FABA /* PointGeometry.swift in Sources */,
+				AF06C1F9588A47DBE8782F8A /* PolyhedronGeometry.swift in Sources */,
+				155CE94166FD48A01CF44FB8 /* GPUIndexPreparation.swift in Sources */,
+				207780A94891D9B854693A65 /* AttributeBindings.swift in Sources */,
+				F048DEE4AFA16D21F549460B /* GeometrySnapshot.swift in Sources */,
 				E101A8F52C070E8E0055FABA /* QuadGeometry.swift in Sources */,
 				E101A8F62C070E8E0055FABA /* RoundedBoxGeometry.swift in Sources */,
 				E101A8F72C070E8E0055FABA /* RoundedRectGeometry.swift in Sources */,
@@ -1656,12 +1681,15 @@
 				E101A9122C070E8E0055FABA /* SkyboxMaterial.swift in Sources */,
 				E101A9132C070E8E0055FABA /* SourceMaterial.swift in Sources */,
 				E101A9142C070E8E0055FABA /* StandardMaterial.swift in Sources */,
+				DBD6ECC0DD53513B3098EFDD /* PointSprite.swift in Sources */,
+				33211492C2F76FA98C56A405 /* ShadowAlpha.swift in Sources */,
 				E101A9152C070E8E0055FABA /* TextMaterial.swift in Sources */,
 				F0B100012E06000100AAA002 /* SlugTextMaterial.swift in Sources */,
 				E101A9162C070E8E0055FABA /* UVColorMaterial.swift in Sources */,
 				E101A9172C070E8E0055FABA /* IBLScene.swift in Sources */,
 				1B62F68D2F95C9DE007F29E9 /* SpotLightProjectionMode.swift in Sources */,
 				E101A9182C070E8E0055FABA /* InstancedMesh.swift in Sources */,
+				1BE7B52520012AD974E46DE5 /* GPUInstanceTransforms.swift in Sources */,
 				E101A9192C070E8E0055FABA /* Submesh.swift in Sources */,
 				E1DDD3592C2FA77400012A44 /* OrbitPerspectiveCameraController.swift in Sources */,
 				E101A91A2C070E8E0055FABA /* AnyParameter.swift in Sources */,

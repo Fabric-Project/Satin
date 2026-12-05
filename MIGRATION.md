@@ -2,10 +2,6 @@
 
 Satin now records every draw into plain-data render packets and encodes them per pass, instead of each object encoding itself into the live render encoder. Rendering the same scene more than once a frame (an Iterator, a render-to-texture) uses one **submission** with a **record** per iteration, in place of repeated encoding. This guide lists every public change and what to write instead.
 
-## Encoding contexts share one compute pass
-
-`EncodingContext.sharedComputeEncoder()` gives a compute encoder shared by every object encoding through that context; don't end it. Reading `commandBuffer` ends it first, so code that makes its own encoder from `context.commandBuffer` is unchanged. If you make a context with `SubmissionBuilder.encodingContext(commandBuffer:)`, call its `endSharedComputeEncoding()` once everything has encoded, before encoding anything else into that command buffer or committing it.
-
 ## Easing functions in Metal
 
 `Easing.metal`'s functions are renamed to `ease` plus the Swift case's name and take only `t` from 0 to 1: `inOutQuad(t)` → `easeInOutQuad(t)`, `linear(t)` → `easeLinear(t)`. The four-argument `(t, b, c, d)` forms are gone: write `b + c * easeInOutQuad(t / d)`. From Swift, `easing.metalFunctionName` names the function for generated source. Curves whose old Metal formula differed from Swift's now match Swift.

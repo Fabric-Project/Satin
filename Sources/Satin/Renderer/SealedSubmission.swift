@@ -102,8 +102,7 @@ public final class SubmissionBuilder {
         pool.returnStorage(recorder.storage)
     }
 
-    /// For GPU preparation (`encode(in:)`) of what this operation records, into `commandBuffer`. Call
-    /// its `endSharedComputeEncoding()` once everything has encoded.
+    /// For GPU preparation (`encode(in:)`) of what this operation records, into `commandBuffer`.
     public func encodingContext(commandBuffer: MTLCommandBuffer) -> EncodingContext {
         EncodingContext(commandBuffer: commandBuffer, frame: frame, views: views, recorder: recorder)
     }

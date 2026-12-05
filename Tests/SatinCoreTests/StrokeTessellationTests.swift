@@ -83,9 +83,10 @@ final class StrokeTessellationTests: XCTestCase {
     }
 
     func testARoundJoinTooTightForItsWidthKeepsItsRimsOnTheirEdges() {
-        // The last segment is shorter than the width, so the joint has a center hub and two rims.
+        // The last segment is shorter than the width, so the joint has a center hub and two rims. It is
+        // longer than a half width, or the corner would fold into the end and leave no joint.
         let corner = simd_float3(1, 0, 0)
-        var data = tessellate([[0, 0, 0], corner, [1, 0.05, 0]], capStyle: 0)
+        var data = tessellate([[0, 0, 0], corner, [1, 0.15, 0]], capStyle: 0)
         defer { freeStrokeGeometryData(&data) }
         let rim = (0 ..< Int(data.vertexCount)).map { data.vertexData[$0] }.filter { abs(simd_distance($0.position, corner) - 0.1) < 1e-4 }
         XCTAssertGreaterThan(rim.count, 2)
@@ -124,7 +125,8 @@ final class StrokeTessellationTests: XCTestCase {
 
     func testSlightTurnsShareOneRibWithNoJoin() {
         // 32 segments of about 5.6°, with butt caps: only each segment's four triangles, and one rib per point.
-        var data = tessellate(arc(radius: 1, count: 32), capStyle: 0)
+        // Radius 2 makes each segment longer than a half width, so no point folds into an end.
+        var data = tessellate(arc(radius: 2, count: 32), capStyle: 0)
         defer { freeStrokeGeometryData(&data) }
         XCTAssertEqual(data.indexCount, 32 * 4)
         XCTAssertEqual(data.vertexCount, 33 * 3)

@@ -695,18 +695,14 @@ open class RenderEncoder {
         }
 
         let simd_viewports = submission.simdViewports
-        let encodingContext = commandBuffer.map { EncodingContext(commandBuffer: $0, frame: frame, views: submission.views, recorder: recorder) }
-        // Every object has encoded once this returns, however it returns.
-        defer { encodingContext?.endSharedComputeEncoding() }
         try update(
             scene: scene,
             cameras: cameras,
             viewports: simd_viewports,
             recorder: recorder,
-            encodingContext: encodingContext,
+            encodingContext: commandBuffer.map { EncodingContext(commandBuffer: $0, frame: frame, views: submission.views, recorder: recorder) },
             lightOccurrences: submission.lightOccurrences
         )
-        encodingContext?.endSharedComputeEncoding()
         recorder.passBindings.bindsLights = !renderCollection.lightReceivers.isEmpty || submission.hasRecordedLightReceivers
 
         // The scene is one record: its shadows and colour passes share palette snapshots.

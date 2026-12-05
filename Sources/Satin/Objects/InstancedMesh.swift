@@ -236,9 +236,10 @@ public class InstancedMesh: Mesh {
         return instanceMatrices[index]
     }
 
+    /// From the world matrix as it is now: the instance uniforms update only in `update()`.
     public func getWorldMatrixAt(index: Int) -> matrix_float4x4 {
         guard index < instanceCount else { fatalError("Unable to get world matrix at \(index)") }
-        return instanceMatricesUniforms[index].modelMatrix
+        return simd_mul(worldMatrix, instanceMatrices[index])
     }
 
     override public func update() {
@@ -427,8 +428,8 @@ public class InstancedMesh: Mesh {
     
     /// Makes the instances' matrices from `gpuTransforms` on the GPU for this recording, before any
     /// of its passes draw, in the arena they draw from; or, once they settle, in a buffer of the
-    /// mesh's own, which later frames draw from with no work while they stay settled. Every mesh
-    /// encodes into the context's shared compute encoder, so a model's parts take one pass.
+    /// mesh's own, which later frames draw from with no work while they stay settled. The matrices
+    /// and draw arguments take one compute pass of the mesh's own.
     override public func encode(in context: EncodingContext) throws {
         gpuInstanceSnapshot = nil
         gpuDrawArguments.removeAll(keepingCapacity: true)
@@ -468,14 +469,18 @@ public class InstancedMesh: Mesh {
         guard settles else {
             settledInstances = nil
             let matrices = try context.allocate(length: MemoryLayout<InstanceMatrixUniforms>.stride * gpuTransforms.capacity)
-            let encoder = try context.sharedComputeEncoder()
-            encodeMatrices(gpuTransforms, previous: previous, world: world, into: matrices, encoder: encoder)
-            gpuInstanceSnapshot = (matrices.buffer, matrices.offset, leaseToken)
-            for source in drawArgumentsSources {
-                let arguments = try context.allocate(length: MemoryLayout<MTLDrawIndexedPrimitivesIndirectArguments>.stride)
-                encodeDrawArguments(source, transforms: gpuTransforms, into: arguments, encoder: encoder)
-                gpuDrawArguments.append(arguments)
+            var arguments = ContiguousArray<(buffer: MTLBuffer, offset: Int)>()
+            for _ in drawArgumentsSources {
+                arguments.append(try context.allocate(length: MemoryLayout<MTLDrawIndexedPrimitivesIndirectArguments>.stride))
             }
+            let encoder = try makeComputeEncoder(context)
+            encodeMatrices(gpuTransforms, previous: previous, world: world, into: matrices, encoder: encoder)
+            for (source, destination) in zip(drawArgumentsSources, arguments) {
+                encodeDrawArguments(source, transforms: gpuTransforms, into: destination, encoder: encoder)
+            }
+            encoder.endEncoding()
+            gpuInstanceSnapshot = (matrices.buffer, matrices.offset, leaseToken)
+            gpuDrawArguments.append(contentsOf: arguments)
             return
         }
 
@@ -492,7 +497,7 @@ public class InstancedMesh: Mesh {
         let argumentsStride = MemoryLayout<MTLDrawIndexedPrimitivesIndirectArguments>.stride
         let buffer = try self.context.gpuAllocator.makeBuffer(length: matricesLength + argumentsStride * drawArgumentsSources.count,
                                                          memoryClass: .gpuOnly, label: "\(label) Settled Instances")
-        let encoder = try context.sharedComputeEncoder()
+        let encoder = try makeComputeEncoder(context)
         encodeMatrices(gpuTransforms, previous: previous, world: world, into: (buffer, 0), encoder: encoder)
         var drawArguments = ContiguousArray<(buffer: MTLBuffer, offset: Int)>()
         for (index, source) in drawArgumentsSources.enumerated() {
@@ -500,10 +505,18 @@ public class InstancedMesh: Mesh {
             encodeDrawArguments(source, transforms: gpuTransforms, into: arguments, encoder: encoder)
             drawArguments.append(arguments)
         }
+        encoder.endEncoding()
         settledInstances = SettledInstances(source: gpuTransforms, world: world, elements: drawArgumentsSources,
                                             buffer: buffer, drawArguments: drawArguments)
         gpuInstanceSnapshot = (buffer, 0, leaseToken)
         gpuDrawArguments.append(contentsOf: drawArguments)
+    }
+
+    /// The mesh's compute pass for its matrices and draw arguments; the caller ends it.
+    private func makeComputeEncoder(_ context: EncodingContext) throws -> MTLComputeCommandEncoder {
+        guard let encoder = context.commandBuffer.makeComputeCommandEncoder() else { throw GPUInstanceTransforms.TransformError.encodingFailed }
+        encoder.label = "Instance Transforms"
+        return encoder
     }
 
     /// Each instance's model, normal and previous model matrices, from `source` in `world`.

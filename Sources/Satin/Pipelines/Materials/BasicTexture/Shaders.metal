@@ -76,6 +76,7 @@ fragment void basicTextureShadowFragment(
     sampler texSampler [[sampler(FragmentSamplerCustom0)]]
     SATIN_POINT_SPRITE_FRAGMENT_DATA
     SATIN_SHADOW_ALPHA_FRAGMENT_DATA) {
-    const float4 texSample = satinShadowAlphaSample(tex, texSampler, applyTextureTransform(in.texcoord, uniforms.textureTransform));
-    SATIN_SHADOW_ALPHA(SATIN_POINT_SPRITE(basicTextureColorOf(in, uniforms, texSample)).a, in.position);
+    // In the macro's argument, so an opaque shadow, which expands it to nothing, samples nothing.
+    SATIN_SHADOW_ALPHA(SATIN_POINT_SPRITE(basicTextureColorOf(in, uniforms,
+        satinShadowAlphaSample(tex, texSampler, applyTextureTransform(in.texcoord, uniforms.textureTransform)))).a, in.position);
 }

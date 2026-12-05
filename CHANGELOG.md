@@ -1,9 +1,14 @@
 # Satin 2.0 Changelog
 
+## Occlusion maps
+
+- Standard and Physical materials sample their occlusion map. The shader checked `AMBIENT_OCCLUSION_MAP` while Satin defines `OCCLUSION_MAP`, so the map was ignored, and its sampler compiled unused; a material with one now darkens where it says.
+
 ## Instanced meshes: fewer passes, merged loads
 
 - Instance matrices from transforms (`setInstanceTransforms`) settle: once the transforms, world and placement match the frame before, the matrices and draw arguments are made once into a buffer of the mesh's own and later frames encode nothing for them. A mesh encoded more than once a frame, as in an Iterator, makes them each time, as before.
-- Every instanced mesh's matrices and draw arguments now encode into one compute pass per preparation, shared through `EncodingContext.sharedComputeEncoder()`, rather than a pass per mesh. Reading `EncodingContext.commandBuffer` ends the shared pass, so an encoder made from it is still the only one open. A caller of `SubmissionBuilder.encodingContext(commandBuffer:)` calls `endSharedComputeEncoding()` once everything has encoded.
+- An instanced mesh's matrices and draw arguments encode in one compute pass, rather than one for the matrices and one per set of draw arguments.
+- `InstancedMesh.getWorldMatrixAt(index:)`, and the world bounds and ray tests built on it, use the mesh's world matrix as it is now. Before, they read the instance uniforms, which update only in `update()`, so a mesh moved, or a parent moved, since its last update reported where it had been.
 - `loadAnimatedAsset(instanced: true, mergeStaticMeshes: true)` merges, each merged mesh an `InstancedMesh` of one instance; merging was ignored for instanced loads.
 
 ## Easings agree on the CPU and GPU
