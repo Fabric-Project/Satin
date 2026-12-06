@@ -87,7 +87,8 @@ public enum GPUPathSweep {
     }
 
     /// The profile: a closed polygon of points, x and y in their first two float32 components, either
-    /// way round. `count` is a count a GPU pass wrote, at most `capacity`; nil sweeps `capacity`.
+    /// way round. A last point that repeats the first, as a closed path's does, is left out. `count`
+    /// is a count a GPU pass wrote, at most `capacity`; nil sweeps `capacity`.
     public struct Profile {
         public let attribute: PublishedAttribute
         public let capacity: Int
@@ -399,7 +400,8 @@ public enum GPUPathSweep {
     }
 
     // The profile's count, and its points turned counterclockwise with their outward normals, each
-    // the average of its two edges'; one thread. A profile of fewer than three points counts none.
+    // the average of its two edges'; one thread. A last point that repeats the first, as a closed
+    // path's does, is left out. A profile of fewer than three points counts none.
     kernel void sweepProfileKernel(constant SweepUniforms &u [[buffer(4)]],
                                    device const uchar *profileData [[buffer(18)]],
                                    device float4 *profileVertices [[buffer(19)]],
@@ -407,7 +409,10 @@ public enum GPUPathSweep {
                                    device const uint *profileCount [[buffer(24)]],
                                    uint id [[thread_position_in_grid]]) {
         if (id != 0) { return; }
-        const uint live = u.hasProfileCount != 0 ? min(profileCount[0], u.profileCapacity) : u.profileCapacity;
+        uint live = u.hasProfileCount != 0 ? min(profileCount[0], u.profileCapacity) : u.profileCapacity;
+        if (live > 3 && all(sweepProfilePoint(profileData, u, live - 1) == sweepProfilePoint(profileData, u, 0))) {
+            live -= 1;
+        }
         if (live < 3) {
             profileInfo[0] = uint4(0);
             return;
