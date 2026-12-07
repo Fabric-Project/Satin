@@ -652,11 +652,7 @@ open class Geometry {
             vertexAttributes.removeValue(forKey: index)
             bufferAttributes.removeValue(forKey: index)
             interleavedAttributes.removeValue(forKey: index)
-            if publishedAttributes.removeValue(forKey: index) != nil {
-                // Nothing re-uploads a published slot, so release its buffer here.
-                vertexBuffers.removeValue(forKey: index.bufferIndex)
-                vertexBufferOffsets.removeValue(forKey: index.bufferIndex)
-            }
+            publishedAttributes.removeValue(forKey: index)
             stopObservingIfUnused(attribute)
             attributesChanged(layoutChanged: true)
         }
@@ -667,10 +663,6 @@ open class Geometry {
         vertexAttributes.removeAll()
         bufferAttributes.removeAll()
         interleavedAttributes.removeAll()
-        for index in publishedAttributes.keys {
-            vertexBuffers.removeValue(forKey: index.bufferIndex)
-            vertexBufferOffsets.removeValue(forKey: index.bufferIndex)
-        }
         publishedAttributes.removeAll()
         attributeBindings.removeAll()
         attributeNamesID = 0
@@ -751,6 +743,10 @@ open class Geometry {
         if layoutChanged {
             cachedVertexDescriptor = nil
             cachedAttributeLocations = nil
+            // Slots can move or disappear. Rebuild these derived bindings on update;
+            // attributes retain their existing buffers and do not need another upload.
+            vertexBuffers.removeAll(keepingCapacity: true)
+            vertexBufferOffsets.removeAll(keepingCapacity: true)
         }
         // Tells meshes, which read the new layout at once: last, so they read a finished one.
         _updateVertexBuffers = true
