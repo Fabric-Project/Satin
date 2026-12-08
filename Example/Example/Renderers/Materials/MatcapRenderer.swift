@@ -78,28 +78,28 @@ class MatcapRenderer: BaseRenderer {
                         let offset = attribute.offset
                         switch attribute.format {
                             case .float3:
-                                geometry.addAttribute(
+                                try! geometry.addAttribute(
                                     Float3InterleavedBufferAttribute(
                                         parent: buffer,
                                         offset: offset
                                     ), named: name
                                 )
                             case .float2:
-                                geometry.addAttribute(
+                                try! geometry.addAttribute(
                                     Float2InterleavedBufferAttribute(
                                         parent: buffer,
                                         offset: offset
                                     ), named: name
                                 )
                             case .float4:
-                                geometry.addAttribute(
+                                try! geometry.addAttribute(
                                     Float4InterleavedBufferAttribute(
                                         parent: buffer,
                                         offset: offset
                                     ), named: name
                                 )
                             case .float:
-                                geometry.addAttribute(
+                                try! geometry.addAttribute(
                                     FloatInterleavedBufferAttribute(
                                         parent: buffer,
                                         offset: offset

@@ -379,7 +379,7 @@ final class PBRMRTSponzaRenderer: BaseRenderer {
         }
 
         self.model = model
-        sceneBounds = model.worldBounds
+        sceneBounds = model.worldBounds ?? Bounds()
 
         model.apply(recursive: true) { object in
             if let mesh = object as? Mesh {

@@ -47,7 +47,7 @@ final class GeometryLayoutNotificationTests: XCTestCase {
         if order {
             attributes.append((.custom("Order"), try attribute(count: count, scalar: .uint32, components: 1, stride: 4)))
         }
-        return try Points(attributes: attributes, bounds: .unknown)
+        return try Points(attributes: attributes, bounds: nil)
     }
 
     private func positionStride(_ descriptor: MTLVertexDescriptor) -> Int {

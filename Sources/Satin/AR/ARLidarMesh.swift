@@ -17,7 +17,7 @@ import Metal
 func makeARLidarMeshLayout(context: Context) -> Geometry {
     let geometry = Geometry(context: context)
     let vertices = InterleavedBuffer(index: .Vertices, data: nil, stride: MemoryLayout<MTLPackedFloat3>.stride, count: 0, source: nil)
-    geometry.addAttribute(Float3InterleavedBufferAttribute(parent: vertices, offset: 0), named: .position)
+    try! geometry.addAttribute(Float3InterleavedBufferAttribute(parent: vertices, offset: 0), named: .position)
     return geometry
 }
 

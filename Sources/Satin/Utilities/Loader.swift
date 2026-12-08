@@ -144,28 +144,28 @@ func loadMesh(mdlMesh: MDLMesh, context: Context, textureLoader: MTKTextureLoade
                 if attributeName == .jointIndices || attributeName == .jointWeights { continue }
                 switch attribute.format {
                     case .float4:
-                        geometry.addAttribute(
+                        try! geometry.addAttribute(
                             Float4InterleavedBufferAttribute(
                                 parent: parent,
                                 offset: offset
                             ), named: attributeName
                         )
                     case .float3:
-                        geometry.addAttribute(
+                        try! geometry.addAttribute(
                             Float3InterleavedBufferAttribute(
                                 parent: parent,
                                 offset: offset
                             ), named: attributeName
                         )
                     case .float2:
-                        geometry.addAttribute(
+                        try! geometry.addAttribute(
                             Float2InterleavedBufferAttribute(
                                 parent: parent,
                                 offset: offset
                             ), named: attributeName
                         )
                     case .float:
-                        geometry.addAttribute(
+                        try! geometry.addAttribute(
                             FloatInterleavedBufferAttribute(
                                 parent: parent,
                                 offset: offset
@@ -188,34 +188,34 @@ func loadMesh(mdlMesh: MDLMesh, context: Context, textureLoader: MTKTextureLoade
                     case .float4:
                         let ptr = bytes.bindMemory(to: simd_float4.self, capacity: count)
                         let data = Array(UnsafeBufferPointer(start: ptr, count: count))
-                        geometry.addAttribute(
+                        try! geometry.addAttribute(
                             Float4BufferAttribute(defaultValue: .one, data: data), named: attributeName
                         )
                     case .float3:
                         if stride == MemoryLayout<MTLPackedFloat3>.stride {
                             let ptr = bytes.bindMemory(to: MTLPackedFloat3.self, capacity: count)
                             let data = Array(UnsafeBufferPointer(start: ptr, count: count))
-                            geometry.addAttribute(
+                            try! geometry.addAttribute(
                                 PackedFloat3BufferAttribute(defaultValue: MTLPackedFloat3Make(0, 0, 0), data: data), named: attributeName
                             )
                         }
                         else if stride == MemoryLayout<simd_float3>.stride {
                             let ptr = bytes.bindMemory(to: simd_float3.self, capacity: count)
                             let data = Array(UnsafeBufferPointer(start: ptr, count: count))
-                            geometry.addAttribute(
+                            try! geometry.addAttribute(
                                 Float3BufferAttribute(defaultValue: .zero, data: data), named: attributeName
                             )
                         }
                     case .float2:
                         let ptr = bytes.bindMemory(to: simd_float2.self, capacity: count)
                         let data = Array(UnsafeBufferPointer(start: ptr, count: count))
-                        geometry.addAttribute(
+                        try! geometry.addAttribute(
                             Float2BufferAttribute(defaultValue: .zero, data: data), named: attributeName
                         )
                     case .float:
                         let ptr = bytes.bindMemory(to: Float.self, capacity: count)
                         let data = Array(UnsafeBufferPointer(start: ptr, count: count))
-                        geometry.addAttribute(
+                        try! geometry.addAttribute(
                             FloatBufferAttribute(defaultValue: .zero, data: data), named: attributeName
                         )
                     default:

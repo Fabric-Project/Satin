@@ -127,16 +127,16 @@ final class BufferGeometryRenderer: BaseRenderer {
             }
 
             var offset = 0
-            geometry.addAttribute(Float3InterleavedBufferAttribute(parent: interleavedBuffer, offset: offset), named: .position)
+            try! geometry.addAttribute(Float3InterleavedBufferAttribute(parent: interleavedBuffer, offset: offset), named: .position)
             offset += MemoryLayout<Float>.size * 4
-            geometry.addAttribute(Float3InterleavedBufferAttribute(parent: interleavedBuffer, offset: offset), named: .normal)
+            try! geometry.addAttribute(Float3InterleavedBufferAttribute(parent: interleavedBuffer, offset: offset), named: .normal)
             offset += MemoryLayout<Float>.size * 4
-            geometry.addAttribute(Float2InterleavedBufferAttribute(parent: interleavedBuffer, offset: offset), named: .texcoord)
+            try! geometry.addAttribute(Float2InterleavedBufferAttribute(parent: interleavedBuffer, offset: offset), named: .texcoord)
         }
     }
 
     func setupBufferGeometry() {
-        geometry.addAttribute(
+        try! geometry.addAttribute(
             Float4BufferAttribute(
                 defaultValue: .zero,
                 data: [
@@ -161,7 +161,7 @@ final class BufferGeometryRenderer: BaseRenderer {
 //            )
 //        )
 
-        geometry.addAttribute(
+        try! geometry.addAttribute(
             Float3BufferAttribute(
                 defaultValue: .zero,
                 data: [
@@ -174,7 +174,7 @@ final class BufferGeometryRenderer: BaseRenderer {
             named: .normal
         )
 
-        geometry.addAttribute(
+        try! geometry.addAttribute(
             Float2BufferAttribute(
                 defaultValue: .zero,
                 data: [
@@ -187,7 +187,7 @@ final class BufferGeometryRenderer: BaseRenderer {
             named: .texcoord
         )
 
-        geometry.addAttribute(
+        try! geometry.addAttribute(
             Float4BufferAttribute(
                 defaultValue: .zero,
                 data: [

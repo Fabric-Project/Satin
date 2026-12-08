@@ -136,9 +136,9 @@ public final class PolyhedronGeometry: Geometry {
         )
 
         let componentSize = MemoryLayout<Float>.size
-        addAttribute(Float3InterleavedBufferAttribute(parent: interleavedBuffer, offset: 0), named: .position)
-        addAttribute(Float3InterleavedBufferAttribute(parent: interleavedBuffer, offset: componentSize * 4), named: .normal)
-        addAttribute(Float2InterleavedBufferAttribute(parent: interleavedBuffer, offset: componentSize * 8), named: .texcoord)
+        try! addAttribute(Float3InterleavedBufferAttribute(parent: interleavedBuffer, offset: 0), named: .position)
+        try! addAttribute(Float3InterleavedBufferAttribute(parent: interleavedBuffer, offset: componentSize * 4), named: .normal)
+        try! addAttribute(Float2InterleavedBufferAttribute(parent: interleavedBuffer, offset: componentSize * 8), named: .texcoord)
 
         _updateGeometry = false
     }

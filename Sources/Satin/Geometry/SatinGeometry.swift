@@ -74,10 +74,10 @@ open class SatinGeometry: Geometry {
         }
 
         var offset = 0
-        addAttribute(Float3InterleavedBufferAttribute(parent: interleavedBuffer, offset: offset), named: .position)
+        try! addAttribute(Float3InterleavedBufferAttribute(parent: interleavedBuffer, offset: offset), named: .position)
         offset += MemoryLayout<Float>.size * 4
-        addAttribute(Float3InterleavedBufferAttribute(parent: interleavedBuffer, offset: offset), named: .normal)
+        try! addAttribute(Float3InterleavedBufferAttribute(parent: interleavedBuffer, offset: offset), named: .normal)
         offset += MemoryLayout<Float>.size * 4
-        addAttribute(Float2InterleavedBufferAttribute(parent: interleavedBuffer, offset: offset), named: .texcoord)
+        try! addAttribute(Float2InterleavedBufferAttribute(parent: interleavedBuffer, offset: offset), named: .texcoord)
     }
 }

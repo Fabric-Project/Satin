@@ -72,6 +72,9 @@ public class InstancedMesh: Mesh {
     }
     private var gpuTransforms: GPUTransformSource?
     private var gpuDrawArguments = ContiguousArray<(buffer: MTLBuffer, offset: Int)>()
+    /// The recording `encode(in:)` made draw arguments for matrices the CPU gave; see
+    /// `encodeInstanceDrawArguments(in:)`. Only that recording draws with them.
+    private var instanceDrawArgumentsLeaseToken: UInt64?
     /// The matrices `encode(in:)` made from `gpuTransforms` for the recording it was given, which
     /// that recording's passes draw.
     private var gpuInstanceSnapshot: (buffer: MTLBuffer, offset: Int, leaseToken: UInt64)?
@@ -126,19 +129,12 @@ public class InstancedMesh: Mesh {
     /// bounds they were measured from: measured again only when either changes.
     private var gpuTransformBounds: (geometryBounds: Bounds, bounds: Bounds)?
 
-    /// Transforms the CPU wrote, with a count it knows, are read once for the bounds, so the mesh
-    /// culls as one with matrices does. A GPU-written count, or transforms a GPU pass wrote, leave
-    /// the bounds unknown, so the mesh is never culled.
-    override public var cullingBoundsAreKnown: Bool {
-        guard let gpuTransforms else { return super.cullingBoundsAreKnown }
-        return gpuTransforms.liveCount == nil && gpuTransforms.transforms.isCPUWritten && super.cullingBoundsAreKnown
-    }
-
     /// The union of the geometry's bounds under each instance's matrix in the mesh's space,
-    /// inverse(C) × transform × C, from transforms the CPU wrote; nil for any other.
+    /// inverse(C) × transform × C, from transforms the CPU wrote with a count it knows, read once,
+    /// so the mesh culls as one with matrices does. Nil for a GPU-written count, transforms a GPU
+    /// pass wrote, or a geometry whose box is unknown: the mesh is then never culled.
     private func knownGPUTransformBounds(_ source: GPUTransformSource) -> Bounds? {
-        guard source.liveCount == nil, source.transforms.isCPUWritten else { return nil }
-        let geometryBounds = bounds
+        guard source.liveCount == nil, source.transforms.isCPUWritten, let geometryBounds = bounds else { return nil }
         if let cached = gpuTransformBounds,
            cached.geometryBounds.min == geometryBounds.min, cached.geometryBounds.max == geometryBounds.max {
             return cached.bounds
@@ -433,9 +429,11 @@ public class InstancedMesh: Mesh {
     override public func encode(in context: EncodingContext) throws {
         gpuInstanceSnapshot = nil
         gpuDrawArguments.removeAll(keepingCapacity: true)
+        instanceDrawArgumentsLeaseToken = nil
         try super.encode(in: context)
         guard let gpuTransforms else {
             settledInstances = nil
+            try encodeInstanceDrawArguments(in: context)
             return
         }
 
@@ -510,6 +508,54 @@ public class InstancedMesh: Mesh {
                                             buffer: buffer, drawArguments: drawArguments)
         gpuInstanceSnapshot = (buffer, 0, leaseToken)
         gpuDrawArguments.append(contentsOf: drawArguments)
+    }
+
+    /// Matrices the CPU gave, drawn on geometry with a GPU-written count. That count's draw
+    /// arguments are the geometry's own, written for one instance, and an indirect draw takes its
+    /// instance count from them alone. So each element gets arguments of its own in this
+    /// recording's arena: the instance count written here, and the vertex or index count the GPU
+    /// wrote copied in by the GPU, with no readback. Geometry with a count the CPU knows draws
+    /// directly and needs none.
+    private func encodeInstanceDrawArguments(in context: EncodingContext) throws {
+        guard geometry.drawArguments != nil || geometry.indexedDrawArguments != nil else { return }
+        let instances = min(drawCount.map { min($0, instanceCount) } ?? instanceCount, Int(UInt32.max))
+        guard instances > 0 else { return }
+
+        drawArgumentsSources.removeAll(keepingCapacity: true)
+        if submeshes.isEmpty {
+            drawArgumentsSources.append(try drawArgumentsSource(for: geometry))
+        } else {
+            for submesh in submeshes {
+                drawArgumentsSources.append(try drawArgumentsSource(for: submesh.geometry))
+            }
+        }
+
+        var blitEncoder: MTLBlitCommandEncoder?
+        for source in drawArgumentsSources {
+            // As MTLDrawIndexedPrimitivesIndirectArguments; a draw that isn't indexed reads the
+            // first four as MTLDrawPrimitivesIndirectArguments. Both start with the element count.
+            let arguments = try context.allocate(length: MemoryLayout<MTLDrawIndexedPrimitivesIndirectArguments>.stride)
+            let record = (arguments.buffer.contents() + arguments.offset).bindMemory(to: UInt32.self, capacity: 5)
+            record[0] = UInt32(source.count)
+            record[1] = UInt32(instances)
+            record[2] = 0
+            record[3] = 0
+            record[4] = 0
+            if let geometryArguments = source.geometryArguments {
+                if blitEncoder == nil {
+                    guard let encoder = context.commandBuffer.makeBlitCommandEncoder() else {
+                        throw GPUInstanceTransforms.TransformError.encodingFailed
+                    }
+                    encoder.label = "Instance Draw Arguments"
+                    blitEncoder = encoder
+                }
+                blitEncoder?.copy(from: geometryArguments, sourceOffset: source.geometryArgumentsOffset,
+                                  to: arguments.buffer, destinationOffset: arguments.offset, size: MemoryLayout<UInt32>.stride)
+            }
+            gpuDrawArguments.append(arguments)
+        }
+        blitEncoder?.endEncoding()
+        instanceDrawArgumentsLeaseToken = context.recorder.storage.leaseToken
     }
 
     /// The mesh's compute pass for its matrices and draw arguments; the caller ends it.
@@ -588,43 +634,45 @@ public class InstancedMesh: Mesh {
         guard instanceCount > 0, instanceMatricesUniforms.count >= instanceCount else { return }
         let instances = try instanceSnapshot(recorder: context.recorder)
         try context.setVertexBuffer(instances.buffer, offset: instances.offset, index: .InstanceMatrixUniforms)
-        try drawMesh(in: context, instanceCount: drawCount.map { min($0, instanceCount) } ?? instanceCount)
+        // Geometry with a GPU-written count draws with the arguments `encode(in:)` made for this recording.
+        let isEncodedForThisRecording = instanceDrawArgumentsLeaseToken == context.recorder.storage.leaseToken
+        try drawMesh(in: context, instanceCount: drawCount.map { min($0, instanceCount) } ?? instanceCount,
+                     indirectArguments: isEncodedForThisRecording ? gpuDrawArguments : [])
     }
 
     // MARK: - Intersections
 
-    override public func computeLocalBounds() -> Bounds {
+    /// The instances' box in the mesh's space; nil when the geometry's box or the instances'
+    /// transforms aren't known on the CPU.
+    override public func computeLocalBounds() -> Bounds? {
         if let gpuTransforms {
-            return knownGPUTransformBounds(gpuTransforms) ?? createBounds()
+            return knownGPUTransformBounds(gpuTransforms)
         }
+        guard let geometryBounds = bounds else { return nil }
         var result = createBounds()
         for i in 0 ..< instanceCount {
-            result = mergeBounds(result, transformBounds(bounds, getMatrixAt(index: i)))
+            result = mergeBounds(result, transformBounds(geometryBounds, getMatrixAt(index: i)))
         }
         return result
     }
 
-    override public func computeWorldBounds() -> Bounds {
-        var result = createBounds()
+    /// What the instances draw, in world space: what culling judges.
+    override public func computeOwnWorldBounds(_ own: Bounds?) -> Bounds? {
         if let gpuTransforms {
             // The instances' box in the mesh's space, boxed again in the world: never smaller
             // than the instances, so nothing seen is culled.
-            if let instances = knownGPUTransformBounds(gpuTransforms) {
-                result = transformBounds(instances, worldMatrix)
-            }
-        } else {
-            for i in 0 ..< instanceCount {
-                result = mergeBounds(result, transformBounds(bounds, getWorldMatrixAt(index: i)))
-            }
+            return knownGPUTransformBounds(gpuTransforms).map { transformBounds($0, worldMatrix) }
         }
-
-        for child in children {
-            result = mergeBounds(result, child.worldBounds)
+        guard let own else { return nil }
+        var result = createBounds()
+        for i in 0 ..< instanceCount {
+            result = mergeBounds(result, transformBounds(own, getWorldMatrixAt(index: i)))
         }
         return result
     }
 
     override public func intersects(ray: Ray) -> Bool {
+        guard let bounds else { return false }
         for i in 0 ..< instanceCount {
             if rayBoundsIntersect(getWorldMatrixAt(index: i).inverse.act(ray), bounds) {
                 return true

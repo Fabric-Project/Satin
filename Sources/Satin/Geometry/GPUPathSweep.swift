@@ -302,7 +302,7 @@ public enum GPUPathSweep {
             (.color, PublishedAttribute(adopting: colors,
                                         layout: AttributeLayout(scalar: .float32, components: 4, byteOffset: 0, byteStride: float4Stride),
                                         count: vertexCapacity)),
-        ], bounds: .unknown, drawArguments: try PointsDrawArguments(buffer: drawArguments, offset: 0))
+        ], bounds: nil, drawArguments: try PointsDrawArguments(buffer: drawArguments, offset: 0))
     }
 
     private static func check(_ layout: AttributeLayout, minimumComponents: Int, key: AttributeName) throws {

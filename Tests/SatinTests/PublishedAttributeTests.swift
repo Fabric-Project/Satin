@@ -50,9 +50,9 @@ final class PublishedAttributeTests: XCTestCase {
         XCTAssertEqual(geometry.vertexCount, 2)
         XCTAssertTrue(geometry.vertexBuffers[.Position] === points.position.buffer)
         XCTAssertEqual(geometry.vertexDescriptor.attributes[VertexAttributeIndex.Position.rawValue].format, .float3)
-        XCTAssertTrue(geometry.boundsAreKnown)
-        XCTAssertEqual(geometry.bounds.min, simd_float3(-1, 0, 0))
-        XCTAssertEqual(geometry.bounds.max, simd_float3(1, 2, 3))
+        XCTAssertNotNil(geometry.bounds)
+        XCTAssertEqual(try XCTUnwrap(geometry.bounds).min, simd_float3(-1, 0, 0))
+        XCTAssertEqual(try XCTUnwrap(geometry.bounds).max, simd_float3(1, 2, 3))
     }
 
     func testPublishedPositionsWithoutBoundsAreNeverCulled() throws {
@@ -61,14 +61,14 @@ final class PublishedAttributeTests: XCTestCase {
         let position = PublishedAttribute(adopting: buffer,
                                           layout: AttributeLayout(scalar: .float32, components: 3, byteOffset: 0, byteStride: 16),
                                           count: 3)
-        let geometry = Geometry(context: context, points: Points(position: position, bounds: .unknown), primitiveType: .point)
+        let geometry = Geometry(context: context, points: Points(position: position, bounds: nil), primitiveType: .point)
         let mesh = Mesh(context: context, geometry: geometry, material: nil)
 
-        XCTAssertFalse(geometry.boundsAreKnown)
-        XCTAssertFalse(mesh.cullingBoundsAreKnown)
+        XCTAssertNil(geometry.bounds)
+        XCTAssertNil(mesh.cullingBounds)
 
-        geometry.setPoints(Points(position: position, bounds: .known(Bounds(min: .zero, max: .one))))
-        XCTAssertTrue(mesh.cullingBoundsAreKnown)
+        geometry.setPoints(Points(position: position, bounds: Bounds(min: .zero, max: .one)))
+        XCTAssertNotNil(mesh.cullingBounds)
     }
 
     func testAPulledAttributeIsBoundButNotDescribed() throws {
@@ -79,7 +79,7 @@ final class PublishedAttributeTests: XCTestCase {
                                            layout: AttributeLayout(scalar: .float32, components: 48, byteOffset: 0, byteStride: 192),
                                            count: 1)
         let geometry = Geometry(context: context, points: points, primitiveType: .point)
-        geometry.addAttribute(harmonics, named: .custom("harmonics"))
+        try geometry.addAttribute(harmonics, named: .custom("harmonics"))
         geometry.update()
 
         XCTAssertTrue(harmonics.isPulled)

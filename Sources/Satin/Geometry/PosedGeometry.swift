@@ -77,8 +77,14 @@ open class PosedGeometry: Geometry {
         source.setPieces(pieces)
     }
 
+    /// The view's own changes and its source's: both only ever go up, so their sum changes whenever
+    /// either does.
+    override open var contentRevision: UInt64 {
+        super.contentRevision &+ source.contentRevision
+    }
+
     /// Posed when skinned (see `Geometry.computeBounds`), otherwise the source's.
-    override open func computeBounds() -> Bounds {
+    override open func computeBounds() -> Bounds? {
         isSkinned ? super.computeBounds() : source.bounds
     }
 

@@ -44,9 +44,9 @@ final class AttributeRefactorTests: XCTestCase {
         )
         let normal = Float3BufferAttribute(defaultValue: .zero, data: [[0, 0, 1], [0, 0, 1]])
 
-        geometry.addAttribute(position, named: .position)
-        geometry.addAttribute(texcoord, named: .texcoord)
-        geometry.addAttribute(normal, named: .normal)
+        try geometry.addAttribute(position, named: .position)
+        try geometry.addAttribute(texcoord, named: .texcoord)
+        try geometry.addAttribute(normal, named: .normal)
         geometry.update()
 
         XCTAssertTrue(geometry.getAttribute(named: .position) === position)

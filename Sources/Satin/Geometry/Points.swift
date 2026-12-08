@@ -10,28 +10,8 @@ import simd
 import SatinCore
 #endif
 
-/// Whether the box around a set of points is known. Unknown bounds, as for points a GPU pass wrote,
-/// are never culled.
-public enum PointsBounds {
-    case known(Bounds)
-    case unknown
-
-    /// The box around `positions`; unknown when there are none.
-    public static func of(_ positions: ContiguousArray<simd_float3>) -> PointsBounds {
-        guard !positions.isEmpty else { return .unknown }
-        var bounds = createBounds()
-        for position in positions {
-            bounds = expandBounds(bounds, position)
-        }
-        return .known(bounds)
-    }
-}
-
 public enum PointsError: Error, Equatable {
     case missingPosition
-    case duplicateAttribute(AttributeName)
-    /// More custom attributes than `AttributeName.customIndices` has slots for.
-    case tooManyCustomAttributes(limit: Int)
     /// An attribute with fewer elements than there are positions.
     case attributeTooShort(AttributeName)
     /// Draw arguments whose record isn't wholly inside their buffer, or at an offset that isn't a
@@ -99,7 +79,7 @@ public struct Points: Equatable {
     /// The attributes as declared, position first.
     public let attributes: ContiguousArray<(key: AttributeName, attribute: PublishedAttribute)>
     public let position: PublishedAttribute
-    public let bounds: PointsBounds
+    public let bounds: Bounds?
     /// Where a GPU pass wrote how many of these points to draw, as `MTLDrawPrimitivesIndirectArguments`,
     /// for points whose count only the GPU knows; `count` is then their capacity. Nil draws `count`.
     public let drawArguments: PointsDrawArguments?
@@ -111,30 +91,17 @@ public struct Points: Equatable {
     /// Points with `attributes`, which must include `.position` and may each appear once. Every
     /// attribute has at least as many elements as there are positions. `drawArguments` gives a count a
     /// GPU pass wrote.
-    public init(attributes: [(AttributeName, PublishedAttribute)], bounds: PointsBounds,
+    public init(attributes: [(AttributeName, PublishedAttribute)], bounds: Bounds?,
                 drawArguments: PointsDrawArguments? = nil) throws {
         guard let position = attributes.first(where: { $0.0 == .position })?.1 else { throw PointsError.missingPosition }
-        guard attributes.filter({ $0.0 == .position }).count == 1 else { throw PointsError.duplicateAttribute(.position) }
+        // Checked here, so a draw can always give every attribute a slot and a shader field.
+        try AttributeBindings.validate(attributes.lazy.map(\.0))
 
-        var seen = Set<AttributeName>()
         var declared = ContiguousArray<(key: AttributeName, attribute: PublishedAttribute)>()
         // Position first, then the rest in the order given.
         for (key, attribute) in [(AttributeName.position, position)] + attributes.filter({ $0.0 != .position }) {
-            guard seen.insert(key).inserted else { throw PointsError.duplicateAttribute(key) }
-            // Names a shader tells apart only by case would make the same macros.
-            if case let .custom(name) = key,
-               seen.contains(where: { if case let .custom(other) = $0 { return other != name && other.caseInsensitiveCompare(name) == .orderedSame }; return false })
-            {
-                throw PointsError.duplicateAttribute(key)
-            }
             guard attribute.count >= position.count else { throw PointsError.attributeTooShort(key) }
             declared.append((key, attribute))
-        }
-        // Checked here, so a draw can always give every attribute a slot.
-        var bindings = ContiguousArray<AttributeBinding>()
-        AttributeBindings.assign(declared.lazy.map(\.key), into: &bindings)
-        guard bindings.count == declared.count else {
-            throw PointsError.tooManyCustomAttributes(limit: AttributeName.customIndices.count)
         }
 
         self.attributes = declared
@@ -145,7 +112,7 @@ public struct Points: Equatable {
     }
 
     /// Positions alone, every point in order.
-    public init(position: PublishedAttribute, bounds: PointsBounds) {
+    public init(position: PublishedAttribute, bounds: Bounds?) {
         self.attributes = [(.position, position)]
         self.position = position
         self.bounds = bounds
@@ -157,7 +124,7 @@ public struct Points: Equatable {
     public init(positions: ContiguousArray<simd_float3>, allocator: GPUAllocator) throws {
         let position = try PublishedAttribute.publishing(positions, scalar: .float32, components: 3,
                                                          allocator: allocator, label: "Points Position")
-        self.init(position: position, bounds: .of(positions))
+        self.init(position: position, bounds: Bounds(containing: positions))
     }
 
     /// The attribute declared for `key`, if any.

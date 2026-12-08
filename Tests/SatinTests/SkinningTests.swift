@@ -133,7 +133,7 @@ final class SkinningTests: XCTestCase {
                 let points = try! Points(attributes: [
                     (.position, try! PublishedAttribute.publishing(quad, scalar: .float32, components: 3, allocator: allocator)),
                     (.previousPosition, try! PublishedAttribute.publishing(previous, scalar: .float32, components: 3, allocator: allocator)),
-                ], bounds: .unknown)
+                ], bounds: nil)
                 XCTAssertEqual(AttributeBindings.bindings(for: points).map(\.index), [.Position, .PreviousPosition])
                 let mesh = Mesh(context: context, label: "Quad", geometry: Geometry(context: context, points: points, primitiveType: .triangle),
                                 material: VelocityMaterial(context: context))
@@ -263,15 +263,15 @@ final class SkinningTests: XCTestCase {
         let context = try headlessContext()
         let geometry = makeSkinnedBar(context: context, pose: [matrix_identity_float4x4, translation(x: 1.0)])
         // The upper half moved right by 1: bounds reach x = 1.2.
-        XCTAssertEqual(geometry.bounds.max.x, 1.2, accuracy: 1e-4)
-        XCTAssertEqual(geometry.bounds.min.x, -0.2, accuracy: 1e-4)
+        XCTAssertEqual(try XCTUnwrap(geometry.bounds).max.x, 1.2, accuracy: 1e-4)
+        XCTAssertEqual(try XCTUnwrap(geometry.bounds).min.x, -0.2, accuracy: 1e-4)
         XCTAssertTrue(hits(geometry, x: 1.1, y: 0.6), "The upper half is hit where it is drawn")
         XCTAssertFalse(hits(geometry, x: 0.1, y: 0.6), "Not where it rests")
         XCTAssertTrue(hits(geometry, x: 0.1, y: -0.4), "The lower half did not move")
 
         // A new pose updates both.
         geometry.jointPalette?.update(matrices: [matrix_identity_float4x4, matrix_identity_float4x4])
-        XCTAssertEqual(geometry.bounds.max.x, 0.2, accuracy: 1e-4)
+        XCTAssertEqual(try XCTUnwrap(geometry.bounds).max.x, 0.2, accuracy: 1e-4)
         XCTAssertTrue(hits(geometry, x: 0.1, y: 0.6))
     }
 
@@ -281,8 +281,8 @@ final class SkinningTests: XCTestCase {
         let palette = JointPalette(jointCount: 2)
         palette.reset(matrices: [matrix_identity_float4x4, translation(x: -1.0)])
         let view = PosedGeometry(source: source, jointPalette: palette)
-        XCTAssertEqual(view.bounds.min.x, -1.2, accuracy: 1e-4)
-        XCTAssertEqual(source.bounds.min.x, -0.2, accuracy: 1e-4, "The source rests")
+        XCTAssertEqual(try XCTUnwrap(view.bounds).min.x, -1.2, accuracy: 1e-4)
+        XCTAssertEqual(try XCTUnwrap(source.bounds).min.x, -0.2, accuracy: 1e-4, "The source rests")
         XCTAssertTrue(hits(view, x: -0.9, y: 0.6))
         XCTAssertFalse(hits(source, x: -0.9, y: 0.6))
     }
@@ -292,10 +292,10 @@ final class SkinningTests: XCTestCase {
         let geometry = makeSkinnedBar(context: context, pose: [matrix_identity_float4x4, matrix_identity_float4x4])
         let mesh = Mesh(context: context, label: "Bar", geometry: geometry, material: nil)
         mesh.update()
-        XCTAssertEqual(mesh.bounds.max.x, 0.2, accuracy: 1e-4)
+        XCTAssertEqual(try XCTUnwrap(mesh.bounds).max.x, 0.2, accuracy: 1e-4)
         geometry.jointPalette?.update(matrices: [matrix_identity_float4x4, translation(x: 2.0)])
         mesh.update()
-        XCTAssertEqual(mesh.bounds.max.x, 2.2, accuracy: 1e-4)
+        XCTAssertEqual(try XCTUnwrap(mesh.bounds).max.x, 2.2, accuracy: 1e-4)
     }
 
     func testSharedMaterialsKeepEachMeshsShadowSettings() throws {
@@ -434,7 +434,7 @@ final class SkinningTests: XCTestCase {
         let subscription = view.onUpdate.sink { _ in notifications += 1 }
         let jointedBar = makeBarGeometry(context: context, withJoints: true)
         for name in [AttributeName.jointIndices, .jointWeights] {
-            source.addAttribute(try XCTUnwrap(jointedBar.getAttribute(named: name)), named: name)
+            try source.addAttribute(try XCTUnwrap(jointedBar.getAttribute(named: name)), named: name)
         }
         withExtendedLifetime(subscription) {
             XCTAssertGreaterThan(notifications, 0, "Meshes drawing the view must hear about changes to its source")
@@ -759,13 +759,13 @@ final class SkinningTests: XCTestCase {
             ]
         }
         let geometry = Geometry(context: context)
-        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: positions), named: .position)
-        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: Array(repeating: simd_float3(0, 0, 1), count: positions.count)), named: .normal)
-        geometry.addAttribute(Float2BufferAttribute(defaultValue: .zero, data: positions.map { simd_float2($0.x + 0.5, $0.y * 0.5 + 0.5) }), named: .texcoord)
+        try! geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: positions), named: .position)
+        try! geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: Array(repeating: simd_float3(0, 0, 1), count: positions.count)), named: .normal)
+        try! geometry.addAttribute(Float2BufferAttribute(defaultValue: .zero, data: positions.map { simd_float2($0.x + 0.5, $0.y * 0.5 + 0.5) }), named: .texcoord)
         if withJoints {
             let indices = positions.map { simd_ushort4($0.y > 1e-4 ? 1 : 0, 0, 0, 0) }
-            geometry.addAttribute(UShort4BufferAttribute(defaultValue: simd_ushort4(0, 0, 0, 0), data: indices), named: .jointIndices)
-            geometry.addAttribute(Float4BufferAttribute(defaultValue: .zero, data: Array(repeating: simd_float4(1, 0, 0, 0), count: positions.count)), named: .jointWeights)
+            try! geometry.addAttribute(UShort4BufferAttribute(defaultValue: simd_ushort4(0, 0, 0, 0), data: indices), named: .jointIndices)
+            try! geometry.addAttribute(Float4BufferAttribute(defaultValue: .zero, data: Array(repeating: simd_float4(1, 0, 0, 0), count: positions.count)), named: .jointWeights)
         }
         return geometry
     }

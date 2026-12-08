@@ -160,13 +160,43 @@ open class Geometry {
     private var vertexBufferBindingsAreCurrent = false
     private var indexBufferOffset = 0
 
-    public var windingOrder: MTLWinding = .counterClockwise
+    public var windingOrder: MTLWinding = .counterClockwise {
+        didSet { if windingOrder != oldValue { storedContentRevision &+= 1 } }
+    }
     public var primitiveType: MTLPrimitiveType = .triangle {
         didSet {
             if primitiveType != oldValue, primitiveType != .triangle {
                 updateBVH = true
             }
+            if primitiveType != oldValue { storedContentRevision &+= 1 }
         }
+    }
+
+    // MARK: - Content Revision
+
+    private var storedContentRevision: UInt64 = 0
+    /// The pose of `jointPalette` that `contentRevision` last counted, so a pose change counts once,
+    /// when read. Replacing the palette counts as a change of its own and records the new pose.
+    private var revisionPoseVersion = 0
+
+    /// Goes up whenever anything a draw or a reader would see changes: attributes and their
+    /// buffers' contents, indices, draw arguments, supplied bounds, primitive type, winding, pieces,
+    /// the joint palette and its pose. Equal values mean the same content, so a holder of the same
+    /// geometry can tell whether it changed without comparing it. Never goes down.
+    open var contentRevision: UInt64 {
+        if let jointPalette, jointPalette.poseVersion != revisionPoseVersion {
+            revisionPoseVersion = jointPalette.poseVersion
+            storedContentRevision &+= 1
+        }
+        return storedContentRevision
+    }
+
+    /// Records a change to what draws see and tells meshes (`onUpdate`). Every change meshes must
+    /// hear of goes through here, so none happens without the revision; primitive type and winding,
+    /// which meshes read as they draw, only raise the revision.
+    func contentChanged() {
+        storedContentRevision &+= 1
+        onUpdate.send(self)
     }
 
     private var cachedVertexDescriptor: MTLVertexDescriptor?
@@ -224,7 +254,8 @@ open class Geometry {
             guard jointPalette !== oldValue else { return }
             // Replacing a palette changes the pose dependency even when both palettes exist.
             updateBounds = true
-            onUpdate.send(self)
+            revisionPoseVersion = jointPalette?.poseVersion ?? 0
+            contentChanged()
         }
     }
 
@@ -240,6 +271,7 @@ open class Geometry {
     /// own. Set after the positions; nil removes the pieces and their joints.
     open func setPieces(_ pieces: GeometryPieces?) {
         storedPieces = pieces
+        contentChanged()
         guard let pieces else {
             removeAttribute(named: .jointIndices)
             removeAttribute(named: .jointWeights)
@@ -253,12 +285,12 @@ open class Geometry {
             let joint = simd_ushort4(UInt16(pieceIndex), 0, 0, 0)
             for vertex in vertexRange { jointIndices[vertex] = joint }
         }
-        addAttribute(UShort4BufferAttribute(defaultValue: .zero, data: jointIndices), named: .jointIndices)
+        try! addAttribute(UShort4BufferAttribute(defaultValue: .zero, data: jointIndices), named: .jointIndices)
         // Every piece weighs (1, 0, 0, 0): regrouping the same vertices keeps the weights written last time.
         if let pieceJointWeights, getAttribute(named: .jointWeights) === pieceJointWeights, pieceJointWeights.count == vertexCount { return }
         let weights = Float4BufferAttribute(defaultValue: simd_float4(1, 0, 0, 0),
                                             data: Array(repeating: simd_float4(1, 0, 0, 0), count: vertexCount))
-        addAttribute(weights, named: .jointWeights)
+        try! addAttribute(weights, named: .jointWeights)
         pieceJointWeights = weights
     }
 
@@ -286,7 +318,7 @@ open class Geometry {
                 // Both are built from the vertices: rebuilt when next needed.
                 jointRestBoundsCache = nil
                 posedBVHPalette = nil
-                onUpdate.send(self)
+                contentChanged()
             }
         }
     }
@@ -313,7 +345,7 @@ open class Geometry {
             if _updateIndexBuffer {
                 updateBounds = true
                 updateBVH = true
-                onUpdate.send(self)
+                contentChanged()
             }
         }
     }
@@ -334,8 +366,10 @@ open class Geometry {
     /// The pose used by `computeBounds`; a view may instead use its source's pose.
     var boundsPaletteDependency: JointPalette? { jointPalette }
 
-    private var _bounds: Bounds = createBounds()
-    public var bounds: Bounds {
+    private var _bounds: Bounds?
+    /// The box around what the geometry draws, posed when skinned; nil when it can't be known, and a
+    /// mesh drawing it is then never culled. See `computeBounds()`.
+    public var bounds: Bounds? {
         let palette = boundsPaletteDependency
         let poseVersion = palette?.poseVersion ?? -1
         if palette !== boundsPalette || poseVersion != boundsPoseVersion {
@@ -355,14 +389,8 @@ open class Geometry {
     public var suppliedBounds: Bounds? {
         didSet {
             updateBounds = true
-            onUpdate.send(self)
+            contentChanged()
         }
-    }
-
-    /// Whether `bounds` covers what is drawn. False for published positions without
-    /// `suppliedBounds`; a mesh drawing it is then never frustum culled.
-    public var boundsAreKnown: Bool {
-        suppliedBounds != nil || !(positionAttribute is PublishedAttribute)
     }
 
     // MARK: - Init
@@ -422,7 +450,10 @@ open class Geometry {
             // slots: each attribute replaces the one before it, and nothing is reassigned.
             pointNames.removeAll(keepingCapacity: true)
             for declared in points.attributes {
-                addAttribute(declared.attribute, named: declared.key)
+                // `Points` validated these names together. Pieces' joints have slots of their own;
+                // only an attribute added separately under a name holding a custom slot, such as a
+                // tangent, could still leave one of these without a slot.
+                try! addAttribute(declared.attribute, named: declared.key)
                 pointNames.append(declared.key)
             }
         }
@@ -433,12 +464,7 @@ open class Geometry {
         self.indexedDrawArguments = indices == nil ? nil : indexedDrawArguments
         setElements(indices)
 
-        switch points.bounds {
-            case let .known(bounds):
-                suppliedBounds = bounds
-            case .unknown:
-                suppliedBounds = nil
-        }
+        suppliedBounds = points.bounds
     }
 
     open func setup() {
@@ -556,18 +582,21 @@ open class Geometry {
 
     /// Adds `attribute` under `name`, replacing the one with that name if there is one. A new name
     /// gets its slot from `AttributeBindings`: a canonical name its fixed slot, a custom name a free
-    /// one. There are at most `AttributeName.customIndices.count` custom names, fewer when canonical
-    /// names hold some of those slots.
-    public func addAttribute(_ attribute: VertexAttribute, named name: AttributeName) {
+    /// one. Throws `AttributeNameError`, and changes nothing, for a custom name that differs only by
+    /// case from one the geometry has, a Metal reserved word, or one past the last free slot: there
+    /// are at most `AttributeName.customIndices.count` custom names, fewer when canonical names hold
+    /// some of those slots. Canonical names with slots of their own (position, normal, texcoord,
+    /// color, joints, size, previous position) never throw.
+    public func addAttribute(_ attribute: VertexAttribute, named name: AttributeName) throws {
         if let index = binding(named: name)?.index {
             bind(attribute, at: index)
             return
         }
+        try AttributeBindings.validate(attributeBindings.lazy.map(\.key) + [name])
         changeAttributes {
             reassignBindings(adding: name)
-            guard let index = binding(named: name)?.index else {
-                preconditionFailure("No free slot for attribute \(name): at most \(AttributeName.customIndices.count) custom names")
-            }
+            // Validated above: every name has a slot.
+            guard let index = binding(named: name)?.index else { preconditionFailure("No slot for attribute \(name)") }
             bind(attribute, at: index)
         }
     }
@@ -975,14 +1004,27 @@ open class Geometry {
 
     // MARK: - Bounds
 
-    open func computeBounds() -> Bounds {
-        if let suppliedBounds {
-            return suppliedBounds
-        }
+    /// The geometry's box, the one function every reader of a geometry's bounds goes through: posed
+    /// when skinned, otherwise its rest box (see `restBounds()`). A skinned geometry is boxed joint
+    /// by joint when its rest positions are on the CPU, and otherwise its whole rest box is moved by
+    /// every joint, which is looser but never smaller. Nil when neither box can be known.
+    open func computeBounds() -> Bounds? {
         if isSkinned, let jointPalette {
             if let jointRestBounds = skinningSource.jointRestBounds() {
                 return Self.posedBounds(jointRestBounds: jointRestBounds, palette: jointPalette)
             }
+            return skinningSource.restBounds().map { Self.posedBounds(jointRestBounds: Array(repeating: $0, count: jointPalette.matrices.count),
+                                                                      palette: jointPalette) }
+        }
+        return restBounds()
+    }
+
+    /// The box around the unposed positions: `suppliedBounds` when given, else the triangle
+    /// hierarchy's root box when one is current, else a scan of the CPU positions. Nil for
+    /// positions with no CPU copy and no box given, such as points a GPU pass wrote.
+    func restBounds() -> Bounds? {
+        if let suppliedBounds {
+            return suppliedBounds
         }
         // Bounds are needed by culling on every geometry change. Reuse a current hierarchy,
         // but never build one just for its root box: a position scan is enough.
@@ -1021,12 +1063,13 @@ open class Geometry {
             }
         }
 
-        return createBounds()
+        return nil
     }
 
     // MARK: - Intersects
 
     public func intersects(ray: Ray) -> Bool {
+        guard let bounds else { return false }
         return rayBoundsIntersect(ray, bounds)
     }
 

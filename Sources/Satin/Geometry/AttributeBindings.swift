@@ -3,6 +3,7 @@
 //  Satin
 //
 
+import Foundation
 import Metal
 
 /// What an attribute means: its name. Geometry and points hold attributes by name, and every slot a
@@ -163,6 +164,30 @@ public struct AttributeBinding: Equatable {
     }
 }
 
+/// Why a set of attribute names can't bind together.
+public enum AttributeNameError: Error, Equatable {
+    /// A name given twice. Custom names that differ only by case count as the same name, since
+    /// shaders' macros (`HAS_AGE`) are made from them in capitals.
+    case duplicate(AttributeName)
+    /// A custom name that is a Metal keyword or type name, such as `float`, `half` or `kernel`,
+    /// which no shader field can be called.
+    case reservedWord(String)
+    /// More custom names than `AttributeName.customIndices` has free slots for, fewer when
+    /// canonical names hold some of those slots.
+    case tooManyCustomNames(limit: Int)
+}
+
+extension AttributeNameError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+            case let .duplicate(.custom(name)): return "More than one attribute is named \(name), ignoring case"
+            case let .duplicate(name): return "More than one attribute is named \(name.shaderName ?? "\(name)")"
+            case let .reservedWord(name): return "\(name) is a word Metal shaders reserve, so no attribute can be named it"
+            case let .tooManyCustomNames(limit): return "Points can have at most \(limit) custom attributes"
+        }
+    }
+}
+
 /// Gives named attributes their slots for a draw: the one place a slot comes from. Canonical names
 /// with a fixed slot take it (`AttributeName.standardIndex`); the rest take the free slots in
 /// `AttributeName.customIndices` in turn, in the order given. Shaders find attributes by name, through
@@ -171,7 +196,7 @@ public struct AttributeBinding: Equatable {
 public enum AttributeBindings {
     /// The bindings for `keys`, written into `bindings`, which is emptied first and keeps its
     /// capacity, so binding the same shape every frame allocates nothing. A custom name past the last
-    /// free slot gets none; `Points` and `Geometry.addAttribute(_:named:)` refuse such sets first.
+    /// free slot gets none; `validate(_:)` refuses such sets first.
     public static func assign(_ keys: some Collection<AttributeName>, into bindings: inout ContiguousArray<AttributeBinding>) {
         bindings.removeAll(keepingCapacity: true)
         var nextCustom = 0
@@ -191,6 +216,69 @@ public enum AttributeBindings {
             nextCustom += 1
         }
     }
+
+    /// Throws unless `keys` can bind together: no name twice (custom names compared ignoring
+    /// case), no custom name a Metal reserved word, and a free slot for every custom name. The one
+    /// check every named attribute passes, whether it comes through `Points` or
+    /// `Geometry.addAttribute(_:named:)`.
+    public static func validate(_ keys: some Collection<AttributeName>) throws {
+        var seen = Set<AttributeName>()
+        var seenCustomNames = Set<String>()
+        for key in keys {
+            guard seen.insert(key).inserted else { throw AttributeNameError.duplicate(key) }
+            guard case let .custom(name) = key else { continue }
+            guard seenCustomNames.insert(name.lowercased()).inserted else { throw AttributeNameError.duplicate(key) }
+            guard !isReservedWord(name) else { throw AttributeNameError.reservedWord(name) }
+        }
+        var bindings = ContiguousArray<AttributeBinding>()
+        assign(keys, into: &bindings)
+        guard bindings.count == keys.count else {
+            throw AttributeNameError.tooManyCustomNames(limit: AttributeName.customIndices.count)
+        }
+    }
+
+    /// Whether `name` is a word a Metal shader reserves: a keyword of the C++ it is based on, one
+    /// of its own (address spaces, stages), or a type name, scalar, vector, packed or matrix.
+    /// Case matters, as it does in Metal: `float` is reserved, `Float` is not.
+    public static func isReservedWord(_ name: String) -> Bool {
+        reservedWords.contains(name)
+    }
+
+    private static let reservedWords: Set<String> = {
+        let keywords = [
+            // C++14
+            "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "bool", "break", "case", "catch",
+            "char", "char16_t", "char32_t", "class", "compl", "const", "constexpr", "const_cast", "continue", "decltype",
+            "default", "delete", "do", "double", "dynamic_cast", "else", "enum", "explicit", "export", "extern", "false",
+            "float", "for", "friend", "goto", "if", "inline", "int", "long", "mutable", "namespace", "new", "noexcept",
+            "not", "not_eq", "nullptr", "operator", "or", "or_eq", "private", "protected", "public", "register",
+            "reinterpret_cast", "return", "short", "signed", "sizeof", "static", "static_assert", "static_cast",
+            "struct", "switch", "template", "this", "thread_local", "throw", "true", "try", "typedef", "typeid",
+            "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while", "xor", "xor_eq",
+            // Metal
+            "metal", "kernel", "vertex", "fragment", "visible", "object", "mesh", "device", "constant", "thread",
+            "threadgroup", "threadgroup_imageblock", "ray_data", "object_data", "stage_in", "patch",
+            "half", "bfloat", "uchar", "ushort", "uint", "ulong", "size_t", "ptrdiff_t", "sampler", "buffer",
+            "int8_t", "uint8_t", "int16_t", "uint16_t", "int32_t", "uint32_t", "int64_t", "uint64_t",
+            "texture1d", "texture1d_array", "texture2d", "texture2d_array", "texture2d_ms", "texture2d_ms_array",
+            "texture3d", "texturecube", "texturecube_array", "texture_buffer", "depth2d", "depth2d_array",
+            "depth2d_ms", "depth2d_ms_array", "depthcube", "depthcube_array",
+        ]
+        let scalars = ["bool", "char", "uchar", "short", "ushort", "int", "uint", "long", "ulong", "half", "float", "bfloat"]
+        var words = Set(keywords)
+        for scalar in scalars {
+            for width in 2 ... 4 {
+                words.insert("\(scalar)\(width)")
+                words.insert("packed_\(scalar)\(width)")
+            }
+        }
+        for scalar in ["half", "float"] {
+            for columns in 2 ... 4 {
+                for rows in 2 ... 4 { words.insert("\(scalar)\(columns)x\(rows)") }
+            }
+        }
+        return words
+    }()
 
     /// The bindings a draw of `points` uses, in the order the points declare their attributes.
     public static func bindings(for points: Points) -> ContiguousArray<AttributeBinding> {

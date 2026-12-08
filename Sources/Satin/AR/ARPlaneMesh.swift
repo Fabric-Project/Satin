@@ -22,8 +22,8 @@ class ARPlaneMesh: Mesh {
     public init(context: Context, label: String, anchor: ARPlaneAnchor, material: Satin.Material) {
         self.anchor = anchor
         let geometry = Geometry(context: context)
-        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: []), named: .position)
-        geometry.addAttribute(Float2BufferAttribute(defaultValue: .zero, data: []), named: .texcoord)
+        try! geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: []), named: .position)
+        try! geometry.addAttribute(Float2BufferAttribute(defaultValue: .zero, data: []), named: .texcoord)
         super.init(context: context, geometry: geometry, material: material)
         self.label = label
     }

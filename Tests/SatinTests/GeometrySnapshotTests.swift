@@ -28,7 +28,7 @@ final class GeometrySnapshotTests: XCTestCase {
         XCTAssertEqual(Set([position.layout.byteStride, normal.layout.byteStride, texcoord.layout.byteStride]).count, 1)
         XCTAssertTrue(position.isCPUWritten)
         XCTAssertEqual(points.count, box.vertexCount)
-        if case .unknown = points.bounds { XCTFail("A box's bounds are known") }
+        XCTAssertNotNil(points.bounds, "A box's bounds are known")
 
         let indices = try XCTUnwrap(snapshot.indices)
         XCTAssertEqual(indices.count, box.indexCount)
@@ -45,8 +45,8 @@ final class GeometrySnapshotTests: XCTestCase {
 
     func testSeparateAttributesAndShortIndicesWithARestart() throws {
         let geometry = Geometry(context: context, primitiveType: .triangleStrip)
-        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]]), named: .position)
-        geometry.addAttribute(Float4BufferAttribute(defaultValue: .one, data: Array(repeating: [1, 0, 0, 1], count: 4)), named: .color)
+        try geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]]), named: .position)
+        try geometry.addAttribute(Float4BufferAttribute(defaultValue: .one, data: Array(repeating: [1, 0, 0, 1], count: 4)), named: .color)
         let shortIndices = indexStorage([0, 1, 2, UInt16.max, 2, 1, 3])
         defer { shortIndices.deallocate() }
         geometry.setElements(ElementBuffer(type: .uint16, data: UnsafeMutableRawPointer(shortIndices.baseAddress), count: shortIndices.count, source: nil))
@@ -75,7 +75,7 @@ final class GeometrySnapshotTests: XCTestCase {
     func testASnapshotKeepsItsDataWhenTheGeometryChangesAndIsReusedWhenItDoesnt() throws {
         let positions = Float3BufferAttribute(defaultValue: .zero, data: [[0, 0, 0], [1, 0, 0], [0, 1, 0]])
         let geometry = Geometry(context: context)
-        geometry.addAttribute(positions, named: .position)
+        try geometry.addAttribute(positions, named: .position)
 
         let first = try geometry.snapshot(allocator: context.gpuAllocator)
         XCTAssertEqual(try XCTUnwrap(first.points.position.cpuFloats(components: 3))[3], 1)
@@ -93,7 +93,7 @@ final class GeometrySnapshotTests: XCTestCase {
     func testACurrentUploadIsTakenWithoutACopy() throws {
         let positions = Float3BufferAttribute(defaultValue: .zero, data: [[0, 0, 0], [1, 0, 0], [0, 1, 0]])
         let geometry = Geometry(context: context)
-        geometry.addAttribute(positions, named: .position)
+        try geometry.addAttribute(positions, named: .position)
         geometry.update()
         let uploaded = try XCTUnwrap(positions.buffer)
 
@@ -128,7 +128,7 @@ final class GeometrySnapshotTests: XCTestCase {
 
     func testUInt32IndicesPastInt32AreRejected() throws {
         let geometry = Geometry(context: context)
-        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: [.zero]), named: .position)
+        try geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: [.zero]), named: .position)
         let indices = indexStorage([0, UInt32(Int32.max) + 1])
         defer { indices.deallocate() }
         geometry.setElements(ElementBuffer(type: .uint32, data: UnsafeMutableRawPointer(indices.baseAddress), count: indices.count, source: nil))
@@ -148,7 +148,7 @@ final class GeometrySnapshotTests: XCTestCase {
 
         // Pieces make their joints from the pieces, so the joints come back with the pieces.
         let geometry = Geometry(context: context)
-        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: [[0, 0, 0], [1, 0, 0], [0, 1, 0]]), named: .position)
+        try geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: [[0, 0, 0], [1, 0, 0], [0, 1, 0]]), named: .position)
         geometry.setPieces(try GeometryPieces(parentIndices: [-1], centers: [.zero], sizes: [1], sizeMeasure: .area, vertexRanges: [0 ..< 3]))
         let pieced = try geometry.snapshot(allocator: context.gpuAllocator)
         XCTAssertNil(pieced.points.attribute(.jointIndices))

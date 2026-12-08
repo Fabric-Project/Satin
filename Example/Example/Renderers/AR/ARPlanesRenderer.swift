@@ -40,8 +40,8 @@ final class ARPlaneGeometry: Geometry {
 
     public init(context:Context) {
         super.init(context: context)
-        addAttribute(positionBuffer, named: .position)
-        addAttribute(texcoodsBuffer, named: .texcoord)
+        try! addAttribute(positionBuffer, named: .position)
+        try! addAttribute(texcoodsBuffer, named: .texcoord)
         setElements(indicesBuffer)
     }
 }

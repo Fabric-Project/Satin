@@ -16,10 +16,10 @@ final class ShadowAlphaTests: XCTestCase {
     /// One triangle, or three points, with normals, texture coordinates and colors.
     private func geometry(_ primitiveType: MTLPrimitiveType) -> Geometry {
         let geometry = Geometry(context: context, primitiveType: primitiveType)
-        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: [[-1, -1, 0], [3, -1, 0], [-1, 3, 0]]), named: .position)
-        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: Array(repeating: [0, 0, 1], count: 3)), named: .normal)
-        geometry.addAttribute(Float2BufferAttribute(defaultValue: .zero, data: [[0, 0], [2, 0], [0, 2]]), named: .texcoord)
-        geometry.addAttribute(Float4BufferAttribute(defaultValue: .one, data: Array(repeating: [1, 1, 1, 0.5], count: 3)), named: .color)
+        try! geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: [[-1, -1, 0], [3, -1, 0], [-1, 3, 0]]), named: .position)
+        try! geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: Array(repeating: [0, 0, 1], count: 3)), named: .normal)
+        try! geometry.addAttribute(Float2BufferAttribute(defaultValue: .zero, data: [[0, 0], [2, 0], [0, 2]]), named: .texcoord)
+        try! geometry.addAttribute(Float4BufferAttribute(defaultValue: .one, data: Array(repeating: [1, 1, 1, 0.5], count: 3)), named: .color)
         return geometry
     }
 

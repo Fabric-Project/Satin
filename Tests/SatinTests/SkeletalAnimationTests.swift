@@ -255,15 +255,15 @@ final class SkeletalAnimationTests: XCTestCase {
         let (animation, mesh) = try loadBar()
         animation.setTime(0)
         mesh.update()
-        XCTAssertEqual(mesh.localBounds.min.x, 0.5, accuracy: 1e-4)
-        XCTAssertEqual(mesh.localBounds.max.x, 3, accuracy: 1e-4, "The unweighted vertex rests at x = 3")
+        XCTAssertEqual(try XCTUnwrap(mesh.localBounds).min.x, 0.5, accuracy: 1e-4)
+        XCTAssertEqual(try XCTUnwrap(mesh.localBounds).max.x, 3, accuracy: 1e-4, "The unweighted vertex rests at x = 3")
         animation.setTime(1)
         mesh.update()
         // Elbow's box spans its vertices from y 1 to 2 at x 0.5; turned a quarter about
         // (0, 1, 0) it spans x -1 to 0, so the bounds reach x = -1 and still hold the
         // unweighted vertex where it rests.
-        XCTAssertEqual(mesh.localBounds.min.x, -1, accuracy: 1e-4, "Elbow's vertex swings to x = -1")
-        XCTAssertEqual(mesh.localBounds.max.x, 3, accuracy: 1e-4)
+        XCTAssertEqual(try XCTUnwrap(mesh.localBounds).min.x, -1, accuracy: 1e-4, "Elbow's vertex swings to x = -1")
+        XCTAssertEqual(try XCTUnwrap(mesh.localBounds).max.x, 3, accuracy: 1e-4)
     }
 
     /// animated_mover.usda: Mover slides 2 along x and turns 90° about z over one second; its
@@ -338,7 +338,7 @@ final class SkeletalAnimationTests: XCTestCase {
         // Bounds from joint boxes hold every vertex where the pose puts it.
         for mesh in skinnedMeshes {
             let exact = try XCTUnwrap(mesh.geometry.currentPosedBVH()?.getNode(index: 0)?.aabb)
-            let bounds = mesh.geometry.bounds
+            let bounds = try XCTUnwrap(mesh.geometry.bounds)
             XCTAssertTrue(all(bounds.min .<= exact.min + 1e-4) && all(bounds.max .>= exact.max - 1e-4),
                           "\(mesh.label): \(bounds) does not hold \(exact)")
         }

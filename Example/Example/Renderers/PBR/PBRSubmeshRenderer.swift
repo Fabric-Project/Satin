@@ -58,7 +58,7 @@ final class PBRSubmeshRenderer: BaseRenderer {
         start("Light Setup")
         lazy var light = DirectionalLight(context: defaultContext, color: .one, intensity: 2.0)
         light.position = .init(repeating: 5.0)
-        light.lookAt(target: scene.worldBounds.center)
+        light.lookAt(target: scene.worldBounds?.center ?? .zero)
         end()
 
         scene.add(light)

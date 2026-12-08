@@ -16,7 +16,7 @@ final class PointsTests: XCTestCase {
             (.color, try floats4(count: 2, context)),
             (.custom("age"), try floats1(count: 2, context)),
             (.size, try floats1(count: 2, context)),
-        ], bounds: .unknown)
+        ], bounds: nil)
 
         XCTAssertEqual(points.attributes.map { $0.key }, [.position, .custom("heat"), .color, .custom("age"), .size])
         XCTAssertEqual(AttributeBindings.bindings(for: points).map(\.index), [.Position, .Custom0, .Color, .Custom1, .PointSize])
@@ -28,18 +28,25 @@ final class PointsTests: XCTestCase {
         let context = try makeContext()
         let position = try floats3(count: 3, context)
 
-        XCTAssertThrowsError(try Points(attributes: [(.color, try floats4(count: 3, context))], bounds: .unknown)) {
+        XCTAssertThrowsError(try Points(attributes: [(.color, try floats4(count: 3, context))], bounds: nil)) {
             XCTAssertEqual($0 as? PointsError, .missingPosition)
         }
-        XCTAssertThrowsError(try Points(attributes: [(.position, position), (.position, position)], bounds: .unknown)) {
-            XCTAssertEqual($0 as? PointsError, .duplicateAttribute(.position))
+        XCTAssertThrowsError(try Points(attributes: [(.position, position), (.position, position)], bounds: nil)) {
+            XCTAssertEqual($0 as? AttributeNameError, .duplicate(.position))
         }
-        XCTAssertThrowsError(try Points(attributes: [(.position, position), (.color, try floats4(count: 2, context))], bounds: .unknown)) {
+        XCTAssertThrowsError(try Points(attributes: [(.position, position), (.color, try floats4(count: 2, context))], bounds: nil)) {
             XCTAssertEqual($0 as? PointsError, .attributeTooShort(.color))
         }
         let tooMany = try (0 ... AttributeName.customIndices.count).map { (AttributeName.custom("c\($0)"), try floats1(count: 3, context)) }
-        XCTAssertThrowsError(try Points(attributes: [(.position, position)] + tooMany, bounds: .unknown)) {
-            XCTAssertEqual($0 as? PointsError, .tooManyCustomAttributes(limit: AttributeName.customIndices.count))
+        XCTAssertThrowsError(try Points(attributes: [(.position, position)] + tooMany, bounds: nil)) {
+            XCTAssertEqual($0 as? AttributeNameError, .tooManyCustomNames(limit: AttributeName.customIndices.count))
+        }
+        XCTAssertThrowsError(try Points(attributes: [(.position, position), (.custom("age"), try floats1(count: 3, context)),
+                                                     (.custom("Age"), try floats1(count: 3, context))], bounds: nil)) {
+            XCTAssertEqual($0 as? AttributeNameError, .duplicate(.custom("Age")))
+        }
+        XCTAssertThrowsError(try Points(attributes: [(.position, position), (.custom("float"), try floats1(count: 3, context))], bounds: nil)) {
+            XCTAssertEqual($0 as? AttributeNameError, .reservedWord("float"))
         }
     }
 
@@ -55,7 +62,7 @@ final class PointsTests: XCTestCase {
 
     func testIndicesHaveTheirOwnCountAndAnEmptyListDrawsNothing() throws {
         let context = try makeContext()
-        let points = try Points(attributes: [(.position, try floats3(count: 4, context))], bounds: .unknown)
+        let points = try Points(attributes: [(.position, try floats3(count: 4, context))], bounds: nil)
         let indices = try indexBuffer([0, 1, 2, 0, 2, 3], context)
 
         let triangles = Geometry(context: context, points: points, indices: indices, primitiveType: .triangle)
@@ -80,7 +87,7 @@ final class PointsTests: XCTestCase {
         let buffer = try XCTUnwrap(context.device.makeBuffer(length: 32, options: .storageModeShared))
         let indices = ElementBuffer(adopting: buffer, type: .uint32, count: 3, byteOffset: 8)
         XCTAssertEqual(indices.byteOffset, 8)
-        let geometry = Geometry(context: context, points: try Points(attributes: [(.position, try floats3(count: 3, context))], bounds: .unknown),
+        let geometry = Geometry(context: context, points: try Points(attributes: [(.position, try floats3(count: 3, context))], bounds: nil),
                                 indices: indices, primitiveType: .triangle)
         geometry.update()
         XCTAssertTrue(geometry.indexBuffer === buffer)
@@ -112,10 +119,10 @@ final class PointsTests: XCTestCase {
         let context = try makeContext()
         let buffer = try XCTUnwrap(context.device.makeBuffer(length: 64, options: .storageModeShared))
         let written = PublishedAttribute(adopting: buffer, layout: AttributeLayout(scalar: .float32, components: 3, byteOffset: 0, byteStride: 16), count: 4)
-        XCTAssertNil(try Points(attributes: [(.position, written)], bounds: .unknown).strokeRanges(closesAll: false))
+        XCTAssertNil(try Points(attributes: [(.position, written)], bounds: nil).strokeRanges(closesAll: false))
 
         let flags = PublishedAttribute(adopting: buffer, layout: AttributeLayout(scalar: .uint8, components: 1, byteOffset: 0, byteStride: 1), count: 4)
-        let points = try Points(attributes: [(.position, try floats3(count: 4, context)), (.strokeStart, flags)], bounds: .unknown)
+        let points = try Points(attributes: [(.position, try floats3(count: 4, context)), (.strokeStart, flags)], bounds: nil)
         XCTAssertNil(points.strokeRanges(closesAll: false))
         XCTAssertEqual(points.strokeCapacity, 4, "Stroke starts a GPU pass wrote could start a stroke at every point")
     }
@@ -125,7 +132,7 @@ final class PointsTests: XCTestCase {
         let colored = try Points(attributes: [(.position, try floats3(count: 2, context)),
                                               (.color, try floats4(count: 2, context)),
                                               (.size, try floats1(count: 2, context))],
-                                 bounds: .unknown)
+                                 bounds: nil)
         let geometry = Geometry(context: context, points: colored, primitiveType: .point)
         geometry.update()
         XCTAssertTrue(geometry.hasAttribute(named: .color))
@@ -148,7 +155,7 @@ final class PointsTests: XCTestCase {
         XCTAssertTrue(geometry.vertexDescriptor === descriptor)
 
         geometry.setPoints(try Points(attributes: [(.position, try floats3(count: 1, context)), (.color, try floats4(count: 1, context))],
-                                      bounds: .unknown))
+                                      bounds: nil))
         XCTAssertFalse(geometry.vertexDescriptor === descriptor)
     }
 
@@ -170,7 +177,7 @@ final class PointsTests: XCTestCase {
         if let starts {
             attributes.append((.strokeStart, try PublishedAttribute.publishing(starts, scalar: .uint8, components: 1, allocator: context.gpuAllocator)))
         }
-        return try Points(attributes: attributes, bounds: .unknown)
+        return try Points(attributes: attributes, bounds: nil)
     }
 
     private func floats1(count: Int, _ context: Context) throws -> PublishedAttribute {

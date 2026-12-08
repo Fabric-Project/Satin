@@ -10,8 +10,8 @@ final class GeometryBindingCacheTests: XCTestCase {
         let geometry = Geometry(context: context, primitiveType: .point)
         let first = FloatBufferAttribute(defaultValue: 0, data: [1, 2])
         let second = FloatBufferAttribute(defaultValue: 0, data: [3, 4])
-        geometry.addAttribute(first, named: .custom("First"))
-        geometry.addAttribute(second, named: .custom("Second"))
+        try geometry.addAttribute(first, named: .custom("First"))
+        try geometry.addAttribute(second, named: .custom("Second"))
         geometry.update()
         let retainedBuffer = try XCTUnwrap(geometry.vertexBuffers[VertexAttributeIndex.Custom1.bufferIndex])
         var updates = 0

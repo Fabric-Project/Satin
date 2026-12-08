@@ -137,34 +137,34 @@ final class TransformRevisionTests: XCTestCase {
     func testAChildsMoveReachesItsParentsBoundsOnTheNextRead() {
         let child = makeBox()
         let parent = Object(context: context, label: "Parent", [child])
-        XCTAssertEqual(parent.worldBounds.max.x, 0.5, accuracy: 1e-4)
+        XCTAssertEqual(try XCTUnwrap(parent.worldBounds).max.x, 0.5, accuracy: 1e-4)
 
         child.position = [2, 0, 0]
 
-        XCTAssertEqual(parent.worldBounds.max.x, 2.5, accuracy: 1e-4, "descendant changes still mark ancestor bounds")
+        XCTAssertEqual(try XCTUnwrap(parent.worldBounds).max.x, 2.5, accuracy: 1e-4, "descendant changes still mark ancestor bounds")
     }
 
     func testAGrandparentsMoveReachesAGrandchildsBounds() {
         let grandchild = makeBox()
         let grandparent = Object(context: context, label: "Grandparent", [Object(context: context, label: "Parent", [grandchild])])
-        XCTAssertEqual(grandchild.worldBounds.max.x, 0.5, accuracy: 1e-4)
+        XCTAssertEqual(try XCTUnwrap(grandchild.worldBounds).max.x, 0.5, accuracy: 1e-4)
 
         grandparent.position = [3, 0, 0]
 
-        XCTAssertEqual(grandchild.worldBounds.max.x, 3.5, accuracy: 1e-4, "ancestor moves are seen by revision")
-        XCTAssertEqual(grandparent.worldBounds.max.x, 3.5, accuracy: 1e-4, "and the moved ancestor's own bounds, which merge its children's")
+        XCTAssertEqual(try XCTUnwrap(grandchild.worldBounds).max.x, 3.5, accuracy: 1e-4, "ancestor moves are seen by revision")
+        XCTAssertEqual(try XCTUnwrap(grandparent.worldBounds).max.x, 3.5, accuracy: 1e-4, "and the moved ancestor's own bounds, which merge its children's")
     }
 
     func testAChildsGeometryChangeReachesItsParentsBounds() {
         let geometry = BoxGeometry(context: context, size: 1)
         let child = Mesh(context: context, geometry: geometry, material: BasicColorMaterial(context: context))
         let parent = Object(context: context, label: "Parent", [child])
-        XCTAssertEqual(parent.worldBounds.max.x, 0.5, accuracy: 1e-4)
+        XCTAssertEqual(try XCTUnwrap(parent.worldBounds).max.x, 0.5, accuracy: 1e-4)
 
         geometry.size = [4, 4, 4]
         geometry.update()
 
-        XCTAssertEqual(parent.worldBounds.max.x, 2, accuracy: 1e-4)
+        XCTAssertEqual(try XCTUnwrap(parent.worldBounds).max.x, 2, accuracy: 1e-4)
     }
 
     // MARK: - Cameras

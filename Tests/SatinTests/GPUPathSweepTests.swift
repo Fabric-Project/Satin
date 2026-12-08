@@ -90,7 +90,7 @@ final class GPUPathSweepTests: XCTestCase {
             attributes.append((.normal, try PublishedAttribute.publishing(ContiguousArray(normals), scalar: .float32, components: 3,
                                                                            allocator: allocator)))
         }
-        return try Points(attributes: attributes, bounds: .unknown, drawArguments: drawArguments)
+        return try Points(attributes: attributes, bounds: nil, drawArguments: drawArguments)
     }
 
     func testAStraightPathGivesRingsSidesAndCaps() throws {

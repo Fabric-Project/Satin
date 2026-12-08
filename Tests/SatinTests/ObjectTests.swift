@@ -157,12 +157,12 @@ final class ObjectTests: XCTestCase {
             material: nil
         )
         XCTAssert(
-            mesh.localBounds.equals(
+            mesh.localBounds?.equals(
                 Bounds(
                     min: .init(-1, -1, -1),
                     max: .init(1, 1, 1)
                 )
-            )
+            ) == true
         )
     }
 

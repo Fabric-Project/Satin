@@ -79,7 +79,7 @@ final class PublishedPointsRenderer: BaseRenderer {
         let position = PublishedAttribute(adopting: buffer,
                                           layout: AttributeLayout(scalar: .float32, components: 3, byteOffset: 0, byteStride: byteStride),
                                           count: pointCount)
-        return Points(position: position, bounds: .known(pointBounds))
+        return Points(position: position, bounds: pointBounds)
     }
 
     override func resize(size: (width: Float, height: Float), scaleFactor: Float) {

@@ -309,7 +309,7 @@ final class PBRMRTRenderer: BaseRenderer {
 
         monkey.material = material
         self.model = monkey
-        sceneBounds = monkey.worldBounds
+        sceneBounds = monkey.worldBounds ?? Bounds()
         scene.add(monkey)
     }
 

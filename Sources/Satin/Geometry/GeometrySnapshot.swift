@@ -36,6 +36,15 @@ public struct GeometrySnapshot {
     fileprivate let geometryID: String
 }
 
+/// The same box, or both unknown.
+fileprivate func isSameBounds(_ lhs: Bounds?, _ rhs: Bounds?) -> Bool {
+    switch (lhs, rhs) {
+        case (nil, nil): return true
+        case let (left?, right?): return left.equals(right)
+        default: return false
+    }
+}
+
 public enum GeometrySnapshotError: Error, Equatable {
     /// Tessellated geometry is made by the GPU as it draws, so there are no points to take.
     case tessellated
@@ -87,7 +96,11 @@ public extension Geometry {
         }
 
         let indexSource = elementBuffer.map { SnapshotSource(id: $0.id, revision: $0.revision) }
+        // The points draw unposed, so they carry the rest box (`computeBounds()` without the pose).
+        let bounds = restBounds()
+        let isPosed = jointPalette != nil
         if let previous, previous.drewNothing == drawsNothing, previous.indexSource == indexSource,
+           isSameBounds(previous.points.bounds, bounds), previous.leftOutPose == isPosed,
            previous.drawArguments.map({ drawArguments?.isSameRecord(as: $0) ?? false }) ?? (drawArguments == nil),
            previous.indexedDrawArguments.map({ $0.buffer === indexedDrawArguments?.buffer && $0.offset == indexedDrawArguments?.offset })
                ?? (indexedDrawArguments == nil),
@@ -104,9 +117,8 @@ public extension Geometry {
             indices = try publishedIndices(allocator: allocator)
         }
 
-        let bounds: PointsBounds = boundsAreKnown && jointPalette == nil ? .known(self.bounds) : .unknown
         let points = try Points(attributes: attributeSources.map { ($0.name, $0.attribute) }, bounds: bounds, drawArguments: drawArguments)
-        return GeometrySnapshot(points: points, indices: indices, indexedDrawArguments: indexedDrawArguments, leftOut: leftOut, leftOutPose: jointPalette != nil,
+        return GeometrySnapshot(points: points, indices: indices, indexedDrawArguments: indexedDrawArguments, leftOut: leftOut, leftOutPose: isPosed,
                                 attributeSources: attributeSources, indexSource: indexSource, drewNothing: drawsNothing,
                                 drawArguments: drawArguments, geometryID: id)
     }

@@ -348,22 +348,8 @@ open class Mesh: Renderable {
 
     // MARK: - Comoute Bounds
 
-    override open func computeBounds() -> Bounds {
+    override open func computeBounds() -> Bounds? {
         geometry.bounds
-    }
-
-    override open var cullingBoundsAreKnown: Bool { geometry.boundsAreKnown }
-
-    override open func computeLocalBounds() -> Bounds {
-        transformBounds(bounds, localMatrix)
-    }
-
-    override open func computeWorldBounds() -> Bounds {
-        var result = transformBounds(bounds, worldMatrix)
-        for child in children {
-            result = mergeBounds(result, child.worldBounds)
-        }
-        return result
     }
 
     // MARK: - Intersect

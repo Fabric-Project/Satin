@@ -1007,8 +1007,7 @@ open class RenderEncoder {
 
     /// Whether `renderable` may be seen in any of `frusta`: always, when it isn't frustum culled.
     private static func mayBeSeen(_ renderable: Renderable, in frusta: ContiguousArray<ViewFrustum>) -> Bool {
-        guard renderable.mayBeFrustumCulled, !frusta.isEmpty else { return true }
-        let bounds = renderable.worldBounds
+        guard let bounds = renderable.cullingBounds, !frusta.isEmpty else { return true }
         for frustum in frusta where frustum.mayContain(bounds) {
             return true
         }
@@ -1083,8 +1082,7 @@ open class RenderEncoder {
                 if !packets.isEmpty {
                     submission.shadowOccurrences.append(RecordedShadowOccurrence(packets: packets,
                                                                                   occurrence: renderable.occurrence,
-                                                                                  bounds: renderable.worldBounds,
-                                                                                  frustumCulled: renderable.mayBeFrustumCulled))
+                                                                                  cullingBounds: renderable.cullingBounds))
                 }
             }
             try recordColorPasses(of: renderable, renderLayer: renderable.renderLayer.rawValue, routes: routes, recorder: recorder, views: submission.views, frusta: frusta, isRecorded: true)

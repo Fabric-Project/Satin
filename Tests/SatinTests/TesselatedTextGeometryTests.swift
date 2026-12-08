@@ -93,7 +93,7 @@ final class TesselatedTextGeometryTests: XCTestCase {
         let clusterThenLetter = makeGeometry(context, "किA", "Helvetica")
         let letter = makeGeometry(context, "A", "Helvetica")
         XCTAssertGreaterThan(clusterThenLetter.indexCount, cluster.indexCount)
-        XCTAssertGreaterThan(width(clusterThenLetter.bounds), width(cluster.bounds) + width(letter.bounds) * 0.9)
+        XCTAssertGreaterThan(width(try XCTUnwrap(clusterThenLetter.bounds)), width(try XCTUnwrap(cluster.bounds)) + width(try XCTUnwrap(letter.bounds)) * 0.9)
         XCTAssertEqual(clusterThenLetter.characterOffsets.count, 2)
     }
 
@@ -119,8 +119,8 @@ final class TesselatedTextGeometryTests: XCTestCase {
     // CoreText ranges count UTF-16 units, two per emoji, so a range of Characters stops short of the last ones.
     func testTextAfterSupplementaryPlaneCharactersIsStyled() throws {
         let context = try makeContext()
-        let plain = makeGeometry(context, "AB", "Helvetica").bounds
-        let afterEmoji = makeGeometry(context, "\u{1F600}\u{1F600}AB", "Helvetica").bounds
+        let plain = try XCTUnwrap(makeGeometry(context, "AB", "Helvetica").bounds)
+        let afterEmoji = try XCTUnwrap(makeGeometry(context, "\u{1F600}\u{1F600}AB", "Helvetica").bounds)
         XCTAssertEqual(afterEmoji.max.y - afterEmoji.min.y, plain.max.y - plain.min.y, accuracy: 1e-4)
     }
 

@@ -58,7 +58,7 @@ public final class TessellationGeometry: Geometry {
         super.init(context: baseGeometry.context, primitiveType: baseGeometry.primitiveType, windingOrder: baseGeometry.windingOrder)
         for binding in baseGeometry.attributeBindings {
             if let attribute = baseGeometry.getAttribute(named: binding.key) {
-                addAttribute(attribute, named: binding.key)
+                try! addAttribute(attribute, named: binding.key)
             }
         }
 

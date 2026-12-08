@@ -94,7 +94,7 @@ public final class ParametricGeometry: Geometry {
 
         var offset = 0
 
-        addAttribute(
+        try! addAttribute(
             Float3InterleavedBufferAttribute(
                 parent: interleavedBuffer,
                 offset: offset
@@ -104,7 +104,7 @@ public final class ParametricGeometry: Geometry {
 
         offset += MemoryLayout<Float>.size * 4
 
-        addAttribute(
+        try! addAttribute(
             Float3InterleavedBufferAttribute(
                 parent: interleavedBuffer,
                 offset: offset
@@ -114,7 +114,7 @@ public final class ParametricGeometry: Geometry {
 
         offset += MemoryLayout<Float>.size * 4
 
-        addAttribute(
+        try! addAttribute(
             Float2InterleavedBufferAttribute(
                 parent: interleavedBuffer,
                 offset: offset

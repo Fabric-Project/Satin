@@ -306,13 +306,13 @@ public final class StrokeGeometry: Geometry {
     public init(context: Context) {
         super.init(context: context, primitiveType: .triangle, windingOrder: .counterClockwise)
         mutability = .dynamicData
-        addAttribute(Float3InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.position)!), named: .position)
-        addAttribute(Float3InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.normal)!), named: .normal)
-        addAttribute(Float2InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.uv)!), named: .texcoord)
-        addAttribute(Float4InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.custom0)!), named: .custom(StrokeGeometry.shapeAttribute))
-        addAttribute(Float3InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.custom1)!), named: .custom(StrokeGeometry.coreAttribute))
-        addAttribute(Float3InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.custom2)!), named: .custom(StrokeGeometry.neighborAttribute))
-        addAttribute(Float4InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.color)!), named: .color)
+        try! addAttribute(Float3InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.position)!), named: .position)
+        try! addAttribute(Float3InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.normal)!), named: .normal)
+        try! addAttribute(Float2InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.uv)!), named: .texcoord)
+        try! addAttribute(Float4InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.custom0)!), named: .custom(StrokeGeometry.shapeAttribute))
+        try! addAttribute(Float3InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.custom1)!), named: .custom(StrokeGeometry.coreAttribute))
+        try! addAttribute(Float3InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.custom2)!), named: .custom(StrokeGeometry.neighborAttribute))
+        try! addAttribute(Float4InterleavedBufferAttribute(parent: ribbonVertexBuffer, offset: MemoryLayout<StrokeVertex>.offset(of: \.color)!), named: .color)
         setElements(ribbonIndexBuffer)
     }
 

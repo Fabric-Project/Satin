@@ -59,7 +59,7 @@ final class ExtrudedTextRenderer: BaseRenderer {
         mat.set("Invert", true)
         mesh = Mesh(context: defaultContext, geometry: geometry, material: mat)
 
-        camera.lookAt(target: mesh.worldBounds.center)
+        camera.lookAt(target: mesh.worldBounds?.center ?? .zero)
 
         scene.add(mesh)
 

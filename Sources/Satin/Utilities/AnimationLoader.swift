@@ -188,8 +188,8 @@ func loadJointInfluences(mdlMesh: MDLMesh, geometry: Geometry) {
         (jointIndices[vertex], jointWeights[vertex]) = strongestJointInfluences(indices: vertexIndices, weights: vertexWeights, jointCount: jointCount)
     }
 
-    geometry.addAttribute(UShort4BufferAttribute(defaultValue: .zero, data: jointIndices), named: .jointIndices)
-    geometry.addAttribute(Float4BufferAttribute(defaultValue: .zero, data: jointWeights), named: .jointWeights)
+    try! geometry.addAttribute(UShort4BufferAttribute(defaultValue: .zero, data: jointIndices), named: .jointIndices)
+    try! geometry.addAttribute(Float4BufferAttribute(defaultValue: .zero, data: jointWeights), named: .jointWeights)
 }
 
 /// The four strongest positive influences on joints `0 ..< jointCount`, strongest first, with

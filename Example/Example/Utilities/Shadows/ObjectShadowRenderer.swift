@@ -207,7 +207,7 @@ final class ObjectShadowRenderer {
     }
 
     private func updateCamera() {
-        let objectBounds = object.worldBounds
+        guard let objectBounds = object.worldBounds else { return }
         let objectSize = objectBounds.size
         let objectCenter = objectBounds.center
         let size = max(objectSize.x, objectSize.z)

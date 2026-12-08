@@ -90,7 +90,7 @@ final class GeometryPiecesTests: XCTestCase {
     /// The 18 vertices `vertexRanges` covers.
     private func makeGeometry(context: Context) -> Geometry {
         let geometry = Geometry(context: context)
-        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: Array(repeating: .zero, count: 18)), named: .position)
+        try! geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: Array(repeating: .zero, count: 18)), named: .position)
         return geometry
     }
 

@@ -24,7 +24,7 @@ final class StrokeGeometryTests: XCTestCase {
                     for index in 0 ..< geometry.indexCount {
                         XCTAssertLessThan(Int(indices[index]), geometry.vertexCount, label)
                     }
-                    let bounds = geometry.bounds
+                    let bounds = try XCTUnwrap(geometry.bounds)
                     XCTAssertTrue(bounds.min.x.isFinite && bounds.max.x.isFinite, label)
                     XCTAssertLessThanOrEqual(bounds.min.x, 0, label)
                     XCTAssertGreaterThanOrEqual(bounds.max.x, 4, label)
@@ -54,10 +54,10 @@ final class StrokeGeometryTests: XCTestCase {
             geometry.update(points: points, closed: false, style: style, widthScales: [2])
             XCTAssertEqual(geometry.vertexCount, 17, "A hub and two half circles of 8")
             XCTAssertEqual(geometry.indexCount, 48)
-            XCTAssertEqual(geometry.bounds.max.x, 1.2, accuracy: 1e-5)
-            XCTAssertEqual(geometry.bounds.min.x, 0.8, accuracy: 1e-5)
-            XCTAssertEqual(geometry.bounds.max.y, 2.2, accuracy: 1e-5)
-            XCTAssertEqual(geometry.bounds.min.y, 1.8, accuracy: 1e-5)
+            XCTAssertEqual(try XCTUnwrap(geometry.bounds).max.x, 1.2, accuracy: 1e-5)
+            XCTAssertEqual(try XCTUnwrap(geometry.bounds).min.x, 0.8, accuracy: 1e-5)
+            XCTAssertEqual(try XCTUnwrap(geometry.bounds).max.y, 2.2, accuracy: 1e-5)
+            XCTAssertEqual(try XCTUnwrap(geometry.bounds).min.y, 1.8, accuracy: 1e-5)
         }
         XCTAssertTrue(try everyTriangleFacesUp(geometry))
     }
@@ -104,11 +104,11 @@ final class StrokeGeometryTests: XCTestCase {
         let points: ContiguousArray<simd_float3> = [[0, 0, 0], [1, 0, 0], [2, 0, 0]]
         let style = Stroke.Style(width: 0.2)
         geometry.update(points: points, closed: false, style: style)
-        XCTAssertEqual(geometry.bounds.max.y, 0.1, accuracy: 1e-5)
+        XCTAssertEqual(try XCTUnwrap(geometry.bounds).max.y, 0.1, accuracy: 1e-5)
 
         geometry.update(points: points, closed: false, style: style, widthScales: [1, 3])
-        XCTAssertEqual(geometry.bounds.max.y, 0.3, accuracy: 1e-5, "The last scale repeats for the third point")
-        XCTAssertEqual(geometry.bounds.min.y, -0.3, accuracy: 1e-5)
+        XCTAssertEqual(try XCTUnwrap(geometry.bounds).max.y, 0.3, accuracy: 1e-5, "The last scale repeats for the third point")
+        XCTAssertEqual(try XCTUnwrap(geometry.bounds).min.y, -0.3, accuracy: 1e-5)
     }
 
     func testAReversalHasNoInvalidVertices() throws {

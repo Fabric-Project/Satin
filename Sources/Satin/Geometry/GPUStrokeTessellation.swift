@@ -427,16 +427,10 @@ public enum GPUStrokeTessellation {
         encoder.endEncoding()
 
         let float3Layout = AttributeLayout(scalar: .float32, components: 3, byteOffset: 0, byteStride: float4Stride)
-        let bounds: PointsBounds
-        switch points.bounds {
-            case let .known(known) where size == nil:
-                // A ribbon reaches half its width past its points, or a miter's length at most, and
-                // layering lifts it by up to the depth.
-                let reach = 0.5 * style.width * max(style.miterLimit, 1) + options.layerDepth
-                bounds = .known(Bounds(min: known.min - reach, max: known.max + reach))
-            default:
-                bounds = .unknown
-        }
+        // A ribbon reaches half its width past its points, or a miter's length at most, and
+        // layering lifts it by up to the depth. Per-point sizes leave the reach unknown.
+        let reach = 0.5 * style.width * max(style.miterLimit, 1) + options.layerDepth
+        let bounds = size == nil ? points.bounds.map { Bounds(min: $0.min - reach, max: $0.max + reach) } : nil
         return try Points(attributes: [
             (.position, PublishedAttribute(adopting: positions, layout: float3Layout, count: vertexCapacity)),
             (.normal, PublishedAttribute(adopting: normals, layout: float3Layout, count: vertexCapacity)),

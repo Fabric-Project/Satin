@@ -25,7 +25,7 @@ final class NamedAttributeTests: XCTestCase {
 
     private func points(_ customs: [String]) throws -> Points {
         try Points(attributes: [(.position, try positions())] + customs.map { (AttributeName.custom($0), try floats()) },
-                   bounds: .unknown)
+                   bounds: nil)
     }
 
     // MARK: - Existing meshes
@@ -113,24 +113,57 @@ final class NamedAttributeTests: XCTestCase {
 
     func testACanonicalNameTakesItsSlotBackFromACustomName() throws {
         let geometry = Geometry(context: context)
-        geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: [.zero]), named: .position)
+        try geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: [.zero]), named: .position)
         // Ten custom names: the tenth takes Tangent's slot, the first mesh-only one.
         let customs = (0 ..< 10).map { AttributeName.custom("c\($0)") }
         var attributes: [AttributeName: FloatBufferAttribute] = [:]
         for name in customs {
             let attribute = FloatBufferAttribute(defaultValue: 0, data: [0])
             attributes[name] = attribute
-            geometry.addAttribute(attribute, named: name)
+            try geometry.addAttribute(attribute, named: name)
         }
         XCTAssertEqual(geometry.location(of: customs[9])?.index, .Tangent)
 
         let tangent = Float4BufferAttribute(defaultValue: .zero, data: [.zero])
-        geometry.addAttribute(tangent, named: .tangent)
+        try geometry.addAttribute(tangent, named: .tangent)
         XCTAssertEqual(geometry.location(of: .tangent)?.index, .Tangent)
         XCTAssertTrue(geometry.getAttribute(named: .tangent) === tangent)
         XCTAssertNotEqual(geometry.location(of: customs[9])?.index, .Tangent, "the custom name moved")
         for name in customs {
             XCTAssertTrue(geometry.getAttribute(named: name) === attributes[name], "\(name) still holds its own attribute")
+        }
+    }
+
+    func testAddingANameItCantBindThrowsAndChangesNothing() throws {
+        let geometry = Geometry(context: context)
+        try geometry.addAttribute(Float3BufferAttribute(defaultValue: .zero, data: [.zero]), named: .position)
+        try geometry.addAttribute(FloatBufferAttribute(defaultValue: 0, data: [0]), named: .custom("age"))
+        let bindings = geometry.attributeBindings
+
+        XCTAssertThrowsError(try geometry.addAttribute(FloatBufferAttribute(defaultValue: 0, data: [0]), named: .custom("Age"))) {
+            XCTAssertEqual($0 as? AttributeNameError, .duplicate(.custom("Age")))
+        }
+        XCTAssertThrowsError(try geometry.addAttribute(FloatBufferAttribute(defaultValue: 0, data: [0]), named: .custom("half"))) {
+            XCTAssertEqual($0 as? AttributeNameError, .reservedWord("half"))
+        }
+        for index in 1 ..< AttributeName.customIndices.count {
+            try geometry.addAttribute(FloatBufferAttribute(defaultValue: 0, data: [0]), named: .custom("c\(index)"))
+        }
+        XCTAssertThrowsError(try geometry.addAttribute(FloatBufferAttribute(defaultValue: 0, data: [0]), named: .custom("oneTooMany"))) {
+            XCTAssertEqual($0 as? AttributeNameError, .tooManyCustomNames(limit: AttributeName.customIndices.count))
+        }
+        XCTAssertEqual(geometry.attributeBindings.count, bindings.count + AttributeName.customIndices.count - 1,
+                       "Only the names that could bind were added")
+        // Replacing an attribute under a name the geometry has is never refused.
+        try geometry.addAttribute(FloatBufferAttribute(defaultValue: 1, data: [1]), named: .custom("age"))
+    }
+
+    func testReservedWordsAreMetalsAndCaseMatters() {
+        for word in ["float", "half", "kernel", "vertex", "constant", "float3", "packed_half4", "float4x4", "texture2d", "struct"] {
+            XCTAssertTrue(AttributeBindings.isReservedWord(word), word)
+        }
+        for name in ["heat", "Float", "age", "velocity", "float5"] {
+            XCTAssertFalse(AttributeBindings.isReservedWord(name), name)
         }
     }
 
