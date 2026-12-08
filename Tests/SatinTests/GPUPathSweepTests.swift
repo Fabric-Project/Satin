@@ -60,9 +60,9 @@ final class GPUPathSweepTests: XCTestCase {
         let positions = try copy(result.position, blit: blit)
         let normals = try copy(try XCTUnwrap(result.attribute(.normal)), blit: blit)
         let drawArguments = try XCTUnwrap(result.drawArguments)
-        let sharedArguments = try XCTUnwrap(context.device.makeBuffer(length: PointsDrawArguments.recordLength, options: .storageModeShared))
+        let sharedArguments = try XCTUnwrap(context.device.makeBuffer(length: DrawArguments.recordLength, options: .storageModeShared))
         blit.copy(from: drawArguments.buffer, sourceOffset: drawArguments.offset, to: sharedArguments, destinationOffset: 0,
-                  size: PointsDrawArguments.recordLength)
+                  size: DrawArguments.recordLength)
         blit.endEncoding()
         commandBuffer.commit()
         commandBuffer.waitUntilCompleted()
@@ -76,7 +76,7 @@ final class GPUPathSweepTests: XCTestCase {
     }
 
     private func points(_ positions: [simd_float3], strokeStarts: [UInt8]? = nil, normals: [simd_float3]? = nil,
-                        drawArguments: PointsDrawArguments? = nil) throws -> Points
+                        drawArguments: DrawArguments? = nil) throws -> Points
     {
         let allocator = context.gpuAllocator
         var attributes: [(AttributeName, PublishedAttribute)] = [
@@ -150,11 +150,11 @@ final class GPUPathSweepTests: XCTestCase {
     }
 
     func testAGPUCountSweepsOnlyThatMany() throws {
-        let arguments = try XCTUnwrap(context.device.makeBuffer(length: PointsDrawArguments.recordLength, options: .storageModeShared))
+        let arguments = try XCTUnwrap(context.device.makeBuffer(length: DrawArguments.recordLength, options: .storageModeShared))
         arguments.contents().storeBytes(of: MTLDrawPrimitivesIndirectArguments(vertexCount: 2, instanceCount: 1, vertexStart: 0, baseInstance: 0),
                                         as: MTLDrawPrimitivesIndirectArguments.self)
         let counted = try points([[0, 0, 0], [0, 0, 1], [0, 0, 5], [0, 0, 6]],
-                                 drawArguments: try PointsDrawArguments(buffer: arguments, offset: 0))
+                                 drawArguments: try DrawArguments(buffer: arguments, offset: 0))
         let swept = try sweep(counted, profile: square, radius: 0.1)
         XCTAssertEqual(swept.positions.count, 2 * 4 * 9)
         XCTAssertFalse(swept.drawn.contains { first in (0 ..< 3).contains { swept.positions[first + $0].z > 1.5 } })

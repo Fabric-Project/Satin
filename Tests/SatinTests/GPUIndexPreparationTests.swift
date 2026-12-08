@@ -76,11 +76,11 @@ final class GPUIndexPreparationTests: XCTestCase {
     }
 
     /// A GPU count of `count`, as a whole draw-arguments record.
-    private func gpuCount(_ count: UInt32) throws -> PointsDrawArguments {
-        let buffer = try XCTUnwrap(context.device.makeBuffer(length: PointsDrawArguments.recordLength, options: .storageModeShared))
+    private func gpuCount(_ count: UInt32) throws -> DrawArguments {
+        let buffer = try XCTUnwrap(context.device.makeBuffer(length: DrawArguments.recordLength, options: .storageModeShared))
         buffer.contents().storeBytes(of: MTLDrawPrimitivesIndirectArguments(vertexCount: count, instanceCount: 1, vertexStart: 0, baseInstance: 0),
                                      as: MTLDrawPrimitivesIndirectArguments.self)
-        return try PointsDrawArguments(buffer: buffer, offset: 0)
+        return try DrawArguments(buffer: buffer, offset: 0)
     }
 
     /// Prepares `indices` for `pointCount` points, runs it, and reads back the count drawn and the packed indices up to it.

@@ -16,11 +16,11 @@ final class InstancedMeshGPUCountTests: XCTestCase {
             // One triangle, its count written as a GPU pass writes one: three vertices, one instance.
             let position = try PublishedAttribute.publishing(ContiguousArray<simd_float3>([[-0.3, -0.5, 0], [0.3, -0.5, 0], [0, 0.5, 0]]),
                                                              scalar: .float32, components: 3, allocator: context.gpuAllocator)
-            let arguments = try XCTUnwrap(context.device.makeBuffer(length: PointsDrawArguments.recordLength, options: .storageModeShared))
+            let arguments = try XCTUnwrap(context.device.makeBuffer(length: DrawArguments.recordLength, options: .storageModeShared))
             arguments.contents().storeBytes(of: MTLDrawPrimitivesIndirectArguments(vertexCount: 3, instanceCount: 1, vertexStart: 0, baseInstance: 0),
                                             as: MTLDrawPrimitivesIndirectArguments.self)
             let points = try Points(attributes: [(.position, position)], bounds: nil,
-                                    drawArguments: try PointsDrawArguments(buffer: arguments, offset: 0))
+                                    drawArguments: try DrawArguments(buffer: arguments, offset: 0))
             let geometry = Geometry(context: context, points: points, primitiveType: .triangle)
 
             // One instance to the left, one to the right.

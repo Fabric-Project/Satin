@@ -201,12 +201,12 @@ final class GPUStrokeTessellationTests: XCTestCase {
         // Four positions in the buffer, two of them counted: only the first segment draws.
         let position = try PublishedAttribute.publishing(ContiguousArray<simd_float3>([[0, 0, 0], [1, 0, 0], [5, 0, 0], [6, 0, 0]]),
                                                          scalar: .float32, components: 3, allocator: context.gpuAllocator)
-        let arguments = try XCTUnwrap(context.device.makeBuffer(length: PointsDrawArguments.recordLength, options: .storageModeShared))
+        let arguments = try XCTUnwrap(context.device.makeBuffer(length: DrawArguments.recordLength, options: .storageModeShared))
         func counted(_ count: UInt32) throws -> Points {
             arguments.contents().storeBytes(of: MTLDrawPrimitivesIndirectArguments(vertexCount: count, instanceCount: 1, vertexStart: 0, baseInstance: 0),
                                             as: MTLDrawPrimitivesIndirectArguments.self)
             return try Points(attributes: [(.position, position)], bounds: nil,
-                              drawArguments: try PointsDrawArguments(buffer: arguments, offset: 0))
+                              drawArguments: try DrawArguments(buffer: arguments, offset: 0))
         }
         let style = Stroke.Style(width: 0.2, join: .bevel, cap: .butt)
         let two = try tessellate(try counted(2), style: style)

@@ -19,10 +19,10 @@ public enum PointsError: Error, Equatable {
     case drawArgumentsOutOfRange
 }
 
-/// A count of points to draw that a GPU pass wrote: a whole `MTLDrawPrimitivesIndirectArguments`
-/// (count, instance count 1, vertex start 0, base instance 0) in `buffer` at `offset`, read by GPU
-/// passes and indirect draws. Immutable once published, like the points' attributes.
-public struct PointsDrawArguments {
+/// A count a GPU pass wrote: a whole `MTLDrawPrimitivesIndirectArguments` (count, instance count 1,
+/// vertex start 0, base instance 0) in `buffer` at `offset`, read by GPU passes and indirect draws.
+/// Points draw by it, and any GPU-written element count can be one. Immutable once published.
+public struct DrawArguments {
     public let buffer: MTLBuffer
     public let offset: Int
 
@@ -40,14 +40,14 @@ public struct PointsDrawArguments {
     }
 
     /// The same record: the same buffer at the same offset.
-    public func isSameRecord(as other: PointsDrawArguments) -> Bool {
+    public func isSameRecord(as other: DrawArguments) -> Bool {
         buffer === other.buffer && offset == other.offset
     }
 }
 
 /// How many indices to draw, as a GPU pass wrote it: a whole `MTLDrawIndexedPrimitivesIndirectArguments`
 /// (count, instance count 1, then zeros) in `buffer` at `offset`, read by indexed indirect draws.
-/// Immutable once published. Its count is its first UInt32, as `PointsDrawArguments`' is.
+/// Immutable once published. Its count is its first UInt32, as `DrawArguments`' is.
 public struct IndexedDrawArguments {
     public let buffer: MTLBuffer
     public let offset: Int
@@ -82,7 +82,7 @@ public struct Points: Equatable {
     public let bounds: Bounds?
     /// Where a GPU pass wrote how many of these points to draw, as `MTLDrawPrimitivesIndirectArguments`,
     /// for points whose count only the GPU knows; `count` is then their capacity. Nil draws `count`.
-    public let drawArguments: PointsDrawArguments?
+    public let drawArguments: DrawArguments?
     /// Unique among everything published in this process; a new publish always has a new one.
     public let version: UInt64
 
@@ -92,7 +92,7 @@ public struct Points: Equatable {
     /// attribute has at least as many elements as there are positions. `drawArguments` gives a count a
     /// GPU pass wrote.
     public init(attributes: [(AttributeName, PublishedAttribute)], bounds: Bounds?,
-                drawArguments: PointsDrawArguments? = nil) throws {
+                drawArguments: DrawArguments? = nil) throws {
         guard let position = attributes.first(where: { $0.0 == .position })?.1 else { throw PointsError.missingPosition }
         // Checked here, so a draw can always give every attribute a slot and a shader field.
         try AttributeBindings.validate(attributes.lazy.map(\.0))

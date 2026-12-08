@@ -62,7 +62,7 @@ public class InstancedMesh: Mesh {
     private struct GPUTransformSource {
         let transforms: PublishedAttribute
         let capacity: Int
-        let liveCount: PointsDrawArguments?
+        let liveCount: DrawArguments?
         let pipelines: GPUInstanceTransforms.Pipelines
         let coordinateTransform: simd_float4x4
     }
@@ -178,7 +178,7 @@ public class InstancedMesh: Mesh {
     /// encoded. `liveCount`, when a GPU pass wrote one, draws only that many: the rest draw nothing.
     /// The bounds are then unknown, so the mesh is never culled. `setInstanceMatrices` returns to
     /// matrices the CPU gives.
-    public func setInstanceTransforms(_ transforms: PublishedAttribute, capacity: Int, liveCount: PointsDrawArguments?,
+    public func setInstanceTransforms(_ transforms: PublishedAttribute, capacity: Int, liveCount: DrawArguments?,
                                       pipelines: GPUInstanceTransforms.Pipelines, coordinateTransform: simd_float4x4 = matrix_identity_float4x4) throws {
         let layout = transforms.layout
         guard layout.scalar == .float32, layout.components == 16, layout.byteStride % 4 == 0, layout.byteOffset % 4 == 0,

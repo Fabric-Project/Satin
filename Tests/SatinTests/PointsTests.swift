@@ -53,11 +53,11 @@ final class PointsTests: XCTestCase {
     func testDrawArgumentsMustLieInsideTheirBuffer() throws {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let buffer = try XCTUnwrap(device.makeBuffer(length: 32, options: .storageModeShared))
-        XCTAssertNoThrow(try PointsDrawArguments(buffer: buffer, offset: 0))
-        XCTAssertNoThrow(try PointsDrawArguments(buffer: buffer, offset: 16))
-        XCTAssertThrowsError(try PointsDrawArguments(buffer: buffer, offset: 20)) { XCTAssertEqual($0 as? PointsError, .drawArgumentsOutOfRange) }
-        XCTAssertThrowsError(try PointsDrawArguments(buffer: buffer, offset: 2)) { XCTAssertEqual($0 as? PointsError, .drawArgumentsOutOfRange) }
-        XCTAssertThrowsError(try PointsDrawArguments(buffer: buffer, offset: -4)) { XCTAssertEqual($0 as? PointsError, .drawArgumentsOutOfRange) }
+        XCTAssertNoThrow(try DrawArguments(buffer: buffer, offset: 0))
+        XCTAssertNoThrow(try DrawArguments(buffer: buffer, offset: 16))
+        XCTAssertThrowsError(try DrawArguments(buffer: buffer, offset: 20)) { XCTAssertEqual($0 as? PointsError, .drawArgumentsOutOfRange) }
+        XCTAssertThrowsError(try DrawArguments(buffer: buffer, offset: 2)) { XCTAssertEqual($0 as? PointsError, .drawArgumentsOutOfRange) }
+        XCTAssertThrowsError(try DrawArguments(buffer: buffer, offset: -4)) { XCTAssertEqual($0 as? PointsError, .drawArgumentsOutOfRange) }
     }
 
     func testIndicesHaveTheirOwnCountAndAnEmptyListDrawsNothing() throws {

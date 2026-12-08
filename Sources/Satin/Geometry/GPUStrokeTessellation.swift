@@ -440,7 +440,7 @@ public enum GPUStrokeTessellation {
             (.color, PublishedAttribute(adopting: colors,
                                         layout: AttributeLayout(scalar: .float32, components: 4, byteOffset: 0, byteStride: float4Stride),
                                         count: vertexCapacity)),
-        ], bounds: bounds, drawArguments: try PointsDrawArguments(buffer: drawArguments, offset: 0))
+        ], bounds: bounds, drawArguments: try DrawArguments(buffer: drawArguments, offset: 0))
     }
 
     private static func check(_ layout: AttributeLayout, minimumComponents: Int, key: AttributeName) throws {

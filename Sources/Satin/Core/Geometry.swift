@@ -424,7 +424,7 @@ open class Geometry {
     public private(set) var drawsNothing = false
     /// The last points' GPU-written count, drawn instead of `vertexCount`, which is then only the
     /// capacity. Readable, for code that reads a geometry's vertices itself, on the GPU.
-    public private(set) var drawArguments: PointsDrawArguments?
+    public private(set) var drawArguments: DrawArguments?
     /// How many of the last indices a GPU pass counted, drawn instead of `indexCount`, which is then
     /// only their capacity.
     public private(set) var indexedDrawArguments: IndexedDrawArguments?

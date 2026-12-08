@@ -92,9 +92,9 @@ public enum GPUPathSweep {
     public struct Profile {
         public let attribute: PublishedAttribute
         public let capacity: Int
-        public let count: PointsDrawArguments?
+        public let count: DrawArguments?
 
-        public init(attribute: PublishedAttribute, capacity: Int, count: PointsDrawArguments?) {
+        public init(attribute: PublishedAttribute, capacity: Int, count: DrawArguments?) {
             self.attribute = attribute
             self.capacity = min(capacity, attribute.count)
             self.count = count
@@ -302,7 +302,7 @@ public enum GPUPathSweep {
             (.color, PublishedAttribute(adopting: colors,
                                         layout: AttributeLayout(scalar: .float32, components: 4, byteOffset: 0, byteStride: float4Stride),
                                         count: vertexCapacity)),
-        ], bounds: nil, drawArguments: try PointsDrawArguments(buffer: drawArguments, offset: 0))
+        ], bounds: nil, drawArguments: try DrawArguments(buffer: drawArguments, offset: 0))
     }
 
     private static func check(_ layout: AttributeLayout, minimumComponents: Int, key: AttributeName) throws {

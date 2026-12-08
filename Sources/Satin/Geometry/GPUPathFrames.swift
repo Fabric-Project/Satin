@@ -77,7 +77,7 @@ public enum GPUPathFrames {
     ///   nothing into or out of it, so callers pass each point's direction to its distinct neighbors.
     /// - `strokeFirsts`: one `UInt32` per point, the index of its stroke's first point.
     /// - `activeCount`: a count a GPU pass wrote; points past it get the identity frame.
-    public static func encode(tangents: MTLBuffer, strokeFirsts: MTLBuffer, pointCount: Int, activeCount: PointsDrawArguments?,
+    public static func encode(tangents: MTLBuffer, strokeFirsts: MTLBuffer, pointCount: Int, activeCount: DrawArguments?,
                               pipelines: Pipelines, encoder: MTLComputeCommandEncoder, allocator: GPUAllocator) throws -> MTLBuffer?
     {
         guard pointCount >= 1 else { return nil }

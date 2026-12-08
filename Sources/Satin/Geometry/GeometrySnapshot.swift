@@ -32,7 +32,7 @@ public struct GeometrySnapshot {
     fileprivate let attributeSources: [(name: AttributeName, source: SnapshotSource, attribute: PublishedAttribute)]
     fileprivate let indexSource: SnapshotSource?
     fileprivate let drewNothing: Bool
-    fileprivate let drawArguments: PointsDrawArguments?
+    fileprivate let drawArguments: DrawArguments?
     fileprivate let geometryID: String
 }
 

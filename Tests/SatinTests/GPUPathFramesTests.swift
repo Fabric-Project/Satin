@@ -26,12 +26,12 @@ final class GPUPathFramesTests: XCTestCase {
                                                             options: .storageModeShared))
         let firstsBuffer = try XCTUnwrap(device.makeBuffer(bytes: strokeFirsts, length: strokeFirsts.count * MemoryLayout<UInt32>.stride,
                                                            options: .storageModeShared))
-        var drawArguments: PointsDrawArguments?
+        var drawArguments: DrawArguments?
         if let activeCount {
-            let arguments = try XCTUnwrap(device.makeBuffer(length: PointsDrawArguments.recordLength, options: .storageModeShared))
+            let arguments = try XCTUnwrap(device.makeBuffer(length: DrawArguments.recordLength, options: .storageModeShared))
             arguments.contents().storeBytes(of: MTLDrawPrimitivesIndirectArguments(vertexCount: activeCount, instanceCount: 1, vertexStart: 0, baseInstance: 0),
                                             as: MTLDrawPrimitivesIndirectArguments.self)
-            drawArguments = try PointsDrawArguments(buffer: arguments, offset: 0)
+            drawArguments = try DrawArguments(buffer: arguments, offset: 0)
         }
 
         let commandBuffer = try XCTUnwrap(device.makeCommandQueue()?.makeCommandBuffer())

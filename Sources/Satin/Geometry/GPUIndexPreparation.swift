@@ -55,8 +55,8 @@ public enum GPUIndexPreparation {
     /// indices and the arguments to draw them by (`Geometry.setPoints(_:indices:indexedDrawArguments:)`).
     /// `indexCount`, when given, is how many of them a GPU pass wrote; `pointDrawArguments`, how many
     /// of the `pointCount` points. -1 restarts a strip only when `allowsRestart`.
-    public static func encode(indices: PublishedAttribute, capacity: Int, indexCount: PointsDrawArguments?,
-                              pointCount: Int, pointDrawArguments: PointsDrawArguments?, allowsRestart: Bool,
+    public static func encode(indices: PublishedAttribute, capacity: Int, indexCount: DrawArguments?,
+                              pointCount: Int, pointDrawArguments: DrawArguments?, allowsRestart: Bool,
                               pipelines: Pipelines, commandBuffer: MTLCommandBuffer,
                               allocator: GPUAllocator) throws -> (indices: ElementBuffer, drawArguments: IndexedDrawArguments)
     {
