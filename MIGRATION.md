@@ -150,6 +150,7 @@ Light, shadow and projector pass data now use arena snapshots instead of advanci
 - **Geometry bindings now follow the material's.** A slot both bind takes the geometry's. Satin's own slots don't overlap; check custom material bindings at vertex attribute slots.
 - `JointPalette(device:jointCount:maxBuffersInFlight:encodesPerFrame:)` → `JointPalette(jointCount:)`. `buffer`, `offset`, `index` and `joints` are gone; `matrices` holds the pose. `update(matrices:)` and `reset(matrices:)` are unchanged at the call site.
 - Tessellation: `TessellationProcessor.factorsBuffer` is gone. A `Tessellator` writes to `factorsDestination` (set by `TessellationMesh` per encode). Turning `tessellate` off freezes the factors into a buffer of their own.
+- **Bounds are optional.** `Geometry.bounds` and `Object.bounds`, `localBounds` and `worldBounds` are `Bounds?`: nil when unknown, as for a geometry drawn from published positions without `suppliedBounds`. Unwrap where you read them (`guard let bounds = geometry.bounds`), or fall back to a box of your own. A renderable whose box is unknown is never frustum culled (`Renderable.cullingBounds` is nil), and a parent's `worldBounds` leaves unknown children out. To give published or GPU-written positions a box, set `Geometry.suppliedBounds`.
 - `InterleavedBuffer.updateData(data:stride:count:source:)` takes `UnsafeMutableRawPointer?`, matching `ElementBuffer.updateData`; nil leaves the buffer without contents. Calls passing a pointer compile unchanged.
 
 

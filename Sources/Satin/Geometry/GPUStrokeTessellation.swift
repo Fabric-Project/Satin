@@ -428,8 +428,11 @@ public enum GPUStrokeTessellation {
 
         let float3Layout = AttributeLayout(scalar: .float32, components: 3, byteOffset: 0, byteStride: float4Stride)
         // A ribbon reaches half its width past its points, or a miter's length at most, and
-        // layering lifts it by up to the depth. Per-point sizes leave the reach unknown.
-        let reach = 0.5 * style.width * max(style.miterLimit, 1) + options.layerDepth
+        // layering lifts it by up to the depth. A square cap's corner is half a width along the
+        // stroke and half across it, up to √2 half-widths along an axis. Per-point sizes leave
+        // the reach unknown.
+        let capReach: Float = style.cap == .square ? Float(2).squareRoot() : Float(1.0)
+        let reach = 0.5 * style.width * max(style.miterLimit, capReach) + options.layerDepth
         let bounds = size == nil ? points.bounds.map { Bounds(min: $0.min - reach, max: $0.max + reach) } : nil
         return try Points(attributes: [
             (.position, PublishedAttribute(adopting: positions, layout: float3Layout, count: vertexCapacity)),
