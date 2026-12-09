@@ -31,7 +31,14 @@ struct DrawPacket {
 /// A packet's draw call, as data: vertices, indices, tessellation patches or mesh-shader threadgroups.
 enum PacketDrawCall {
     case primitives(MTLPrimitiveType, vertexStart: Int, vertexCount: Int, instanceCount: Int)
+    /// Vertices counted by the GPU: `indirectBufferIndex` is into the storage's buffers, holding
+    /// `MTLDrawPrimitivesIndirectArguments` at `indirectBufferOffset`.
+    case indirectPrimitives(MTLPrimitiveType, indirectBufferIndex: Int32, indirectBufferOffset: Int)
     case indexedPrimitives(MTLPrimitiveType, indexCount: Int, indexType: MTLIndexType, indexBufferIndex: Int32, indexBufferOffset: Int, instanceCount: Int)
+    /// Indices counted by the GPU: both buffer indices are into the storage's buffers, the indirect
+    /// one holding `MTLDrawIndexedPrimitivesIndirectArguments` at `indirectBufferOffset`.
+    case indirectIndexedPrimitives(MTLPrimitiveType, indexType: MTLIndexType, indexBufferIndex: Int32, indexBufferOffset: Int,
+                                   indirectBufferIndex: Int32, indirectBufferOffset: Int)
     case patches(controlPointCount: Int, patchCount: Int, instanceCount: Int)
     /// `controlPointIndexBufferIndex` is into the storage's buffers.
     case indexedPatches(controlPointCount: Int, patchCount: Int, controlPointIndexBufferIndex: Int32, instanceCount: Int)
@@ -628,6 +635,8 @@ struct PacketTables {
         switch packet.drawCall {
         case let .primitives(type, vertexStart, vertexCount, instanceCount):
             renderEncoder.drawPrimitives(type: type, vertexStart: vertexStart, vertexCount: vertexCount, instanceCount: instanceCount)
+        case let .indirectPrimitives(type, indirectBufferIndex, indirectBufferOffset):
+            renderEncoder.drawPrimitives(type: type, indirectBuffer: buffers[Int(indirectBufferIndex)], indirectBufferOffset: indirectBufferOffset)
         case let .indexedPrimitives(type, indexCount, indexType, indexBufferIndex, indexBufferOffset, instanceCount):
             renderEncoder.drawIndexedPrimitives(
                 type: type,
@@ -636,6 +645,15 @@ struct PacketTables {
                 indexBuffer: buffers[Int(indexBufferIndex)],
                 indexBufferOffset: indexBufferOffset,
                 instanceCount: instanceCount
+            )
+        case let .indirectIndexedPrimitives(type, indexType, indexBufferIndex, indexBufferOffset, indirectBufferIndex, indirectBufferOffset):
+            renderEncoder.drawIndexedPrimitives(
+                type: type,
+                indexType: indexType,
+                indexBuffer: buffers[Int(indexBufferIndex)],
+                indexBufferOffset: indexBufferOffset,
+                indirectBuffer: buffers[Int(indirectBufferIndex)],
+                indirectBufferOffset: indirectBufferOffset
             )
         case let .patches(controlPointCount, patchCount, instanceCount):
             renderEncoder.drawPatches(numberOfPatchControlPoints: controlPointCount, patchStart: 0, patchCount: patchCount,

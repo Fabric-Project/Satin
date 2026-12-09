@@ -61,7 +61,7 @@ open class Submesh {
 
     open func setupMaterial(vertexGeometry: Geometry) {
         guard let material else { return }
-        material.vertexDescriptor = vertexGeometry.vertexDescriptor
+        material.setVertexLayout(of: vertexGeometry)
         material.tessellationDescriptor = vertexGeometry.tessellationDescriptor
         material.setup()
     }

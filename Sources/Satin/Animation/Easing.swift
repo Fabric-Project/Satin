@@ -42,6 +42,13 @@ public enum Easing: CaseIterable {
     case outBounce
     case inOutBounce
     
+    /// The function in the pipelines library's `Easing.metal` that computes this curve on the GPU,
+    /// with the same formula as `function`: `ease` and the case's name, such as `easeInOutSine`.
+    public var metalFunctionName: String {
+        let name = String(describing: self)
+        return "ease" + name.prefix(1).uppercased() + name.dropFirst()
+    }
+
     public func title() -> String {
         switch self
         {

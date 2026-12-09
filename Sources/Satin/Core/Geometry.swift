@@ -160,13 +160,43 @@ open class Geometry {
     private var vertexBufferBindingsAreCurrent = false
     private var indexBufferOffset = 0
 
-    public var windingOrder: MTLWinding = .counterClockwise
+    public var windingOrder: MTLWinding = .counterClockwise {
+        didSet { if windingOrder != oldValue { storedContentRevision &+= 1 } }
+    }
     public var primitiveType: MTLPrimitiveType = .triangle {
         didSet {
             if primitiveType != oldValue, primitiveType != .triangle {
                 updateBVH = true
             }
+            if primitiveType != oldValue { storedContentRevision &+= 1 }
         }
+    }
+
+    // MARK: - Content Revision
+
+    private var storedContentRevision: UInt64 = 0
+    /// The pose of `jointPalette` that `contentRevision` last counted, so a pose change counts once,
+    /// when read. Replacing the palette counts as a change of its own and records the new pose.
+    private var revisionPoseVersion = 0
+
+    /// Goes up whenever anything a draw or a reader would see changes: attributes and their
+    /// buffers' contents, indices, draw arguments, supplied bounds, primitive type, winding, pieces,
+    /// the joint palette and its pose. Equal values mean the same content, so a holder of the same
+    /// geometry can tell whether it changed without comparing it. Never goes down.
+    open var contentRevision: UInt64 {
+        if let jointPalette, jointPalette.poseVersion != revisionPoseVersion {
+            revisionPoseVersion = jointPalette.poseVersion
+            storedContentRevision &+= 1
+        }
+        return storedContentRevision
+    }
+
+    /// Records a change to what draws see and tells meshes (`onUpdate`). Every change meshes must
+    /// hear of goes through here, so none happens without the revision; primitive type and winding,
+    /// which meshes read as they draw, only raise the revision.
+    func contentChanged() {
+        storedContentRevision &+= 1
+        onUpdate.send(self)
     }
 
     private var cachedVertexDescriptor: MTLVertexDescriptor?
@@ -184,16 +214,21 @@ open class Geometry {
     public var vertexLayoutID: Int { internedVertexLayout.layoutID(for: vertexDescriptor) }
     public var tessellationDescriptor: TessellationDescriptor? { nil }
 
-    public private(set) var vertexAttributes: [VertexAttributeIndex: VertexAttribute] = [:] {
-        didSet {
-            positionAttribute = vertexAttributes[.Position]
-            // Clear first: setting the flag tells meshes, which read the new layout at once.
-            cachedVertexDescriptor = nil
-            _updateVertexBuffers = true
-        }
+    /// Every attribute, by slot. Changed only with the typed tables below, and announced only by
+    /// `attributesChanged(layoutChanged:)` once they all agree: an observer reading the vertex
+    /// descriptor during a change would otherwise cache the old layout.
+    private(set) var vertexAttributes: [VertexAttributeIndex: VertexAttribute] = [:] {
+        didSet { positionAttribute = vertexAttributes[.Position] }
     }
+    /// Depth of `changeAttributes` calls in progress: changes inside are announced once, at the end.
+    private var attributeChangeDepth = 0
+    /// Changes made inside `changeAttributes` not yet announced: nil for none, true when one of
+    /// them changed the layout.
+    private var pendingAttributeChange: Bool?
     private var bufferAttributes: [VertexAttributeIndex: BufferAttribute] = [:]
     private var interleavedAttributes: [VertexAttributeIndex: InterleavedBufferAttribute] = [:]
+    /// Bound as published: never uploaded or observed, since their contents never change.
+    private var publishedAttributes: [VertexAttributeIndex: PublishedAttribute] = [:]
 
     /// Registered with every buffer this geometry uses, which notify it through it; see
     /// `GeometryBufferObserver`. Created on first registration, so nil means none.
@@ -219,7 +254,8 @@ open class Geometry {
             guard jointPalette !== oldValue else { return }
             // Replacing a palette changes the pose dependency even when both palettes exist.
             updateBounds = true
-            onUpdate.send(self)
+            revisionPoseVersion = jointPalette?.poseVersion ?? 0
+            contentChanged()
         }
     }
 
@@ -235,9 +271,10 @@ open class Geometry {
     /// own. Set after the positions; nil removes the pieces and their joints.
     open func setPieces(_ pieces: GeometryPieces?) {
         storedPieces = pieces
+        contentChanged()
         guard let pieces else {
-            removeAttribute(.JointIndices)
-            removeAttribute(.JointWeights)
+            removeAttribute(named: .jointIndices)
+            removeAttribute(named: .jointWeights)
             return
         }
         precondition(pieces.vertexRanges.allSatisfy { $0.lowerBound >= 0 && $0.upperBound <= vertexCount },
@@ -248,12 +285,12 @@ open class Geometry {
             let joint = simd_ushort4(UInt16(pieceIndex), 0, 0, 0)
             for vertex in vertexRange { jointIndices[vertex] = joint }
         }
-        addAttribute(UShort4BufferAttribute(defaultValue: .zero, data: jointIndices), for: .JointIndices)
+        try! addAttribute(UShort4BufferAttribute(defaultValue: .zero, data: jointIndices), named: .jointIndices)
         // Every piece weighs (1, 0, 0, 0): regrouping the same vertices keeps the weights written last time.
-        if let pieceJointWeights, vertexAttributes[.JointWeights] === pieceJointWeights, pieceJointWeights.count == vertexCount { return }
+        if let pieceJointWeights, getAttribute(named: .jointWeights) === pieceJointWeights, pieceJointWeights.count == vertexCount { return }
         let weights = Float4BufferAttribute(defaultValue: simd_float4(1, 0, 0, 0),
                                             data: Array(repeating: simd_float4(1, 0, 0, 0), count: vertexCount))
-        addAttribute(weights, for: .JointWeights)
+        try! addAttribute(weights, named: .jointWeights)
         pieceJointWeights = weights
     }
 
@@ -261,8 +298,8 @@ open class Geometry {
     /// a palette with fewer would be read past its end.
     open var isSkinned: Bool {
         guard let jointPalette,
-              skinningSource.hasAttribute(.JointIndices),
-              skinningSource.hasAttribute(.JointWeights)
+              skinningSource.hasAttribute(named: .jointIndices),
+              skinningSource.hasAttribute(named: .jointWeights)
         else { return false }
         return jointPalette.jointCount >= pieces?.count ?? 0
     }
@@ -281,7 +318,7 @@ open class Geometry {
                 // Both are built from the vertices: rebuilt when next needed.
                 jointRestBoundsCache = nil
                 posedBVHPalette = nil
-                onUpdate.send(self)
+                contentChanged()
             }
         }
     }
@@ -308,7 +345,7 @@ open class Geometry {
             if _updateIndexBuffer {
                 updateBounds = true
                 updateBVH = true
-                onUpdate.send(self)
+                contentChanged()
             }
         }
     }
@@ -329,8 +366,10 @@ open class Geometry {
     /// The pose used by `computeBounds`; a view may instead use its source's pose.
     var boundsPaletteDependency: JointPalette? { jointPalette }
 
-    private var _bounds: Bounds = createBounds()
-    public var bounds: Bounds {
+    private var _bounds: Bounds?
+    /// The box around what the geometry draws, posed when skinned; nil when it can't be known, and a
+    /// mesh drawing it is then never culled. See `computeBounds()`.
+    public var bounds: Bounds? {
         let palette = boundsPaletteDependency
         let poseVersion = palette?.poseVersion ?? -1
         if palette !== boundsPalette || poseVersion != boundsPoseVersion {
@@ -345,6 +384,15 @@ open class Geometry {
         return _bounds
     }
 
+    /// Bounds given from outside, used instead of any computed from the positions: for positions
+    /// with no CPU copy to scan, such as published ones.
+    public var suppliedBounds: Bounds? {
+        didSet {
+            updateBounds = true
+            contentChanged()
+        }
+    }
+
     // MARK: - Init
 
     public init(context: Context, primitiveType: MTLPrimitiveType = .triangle, windingOrder: MTLWinding = .counterClockwise) {
@@ -352,6 +400,71 @@ open class Geometry {
         self.windingOrder = windingOrder
         self.primitiveType = primitiveType
         setup()
+    }
+
+    /// Draws `points` as `primitiveType`, binding their published attributes without copying them,
+    /// in the order `indices` gives, or every point in order without them (see `setPoints`).
+    public convenience init(context: Context, points: Points, indices: ElementBuffer? = nil, primitiveType: MTLPrimitiveType) {
+        self.init(context: context, primitiveType: primitiveType)
+        setPoints(points, indices: indices)
+    }
+
+    /// Every attribute's name and the slot `AttributeBindings` gave it, in the order they were
+    /// added: what shaders, `location(of:)` and the draw's bindings find attributes by.
+    public private(set) var attributeBindings = ContiguousArray<AttributeBinding>()
+    /// `attributeBindings`' custom names as one integer (`AttributeNamesRegistry`), 0 for none.
+    /// Pipelines are told apart by it, since two names in one slot share a vertex layout.
+    public private(set) var attributeNamesID = 0
+    /// The names the last `setPoints` added, to remove the ones the next points don't have.
+    private var pointNames = ContiguousArray<AttributeName>()
+    /// Reused when names are added or removed, so it allocates only as the set grows.
+    private var reassignedBindings = ContiguousArray<AttributeBinding>()
+    /// The last points were given an empty index list: they connect to nothing, so there is nothing to draw.
+    /// Readable, for code that reads a geometry's primitives itself.
+    public private(set) var drawsNothing = false
+    /// The last points' GPU-written count, drawn instead of `vertexCount`, which is then only the
+    /// capacity. Readable, for code that reads a geometry's vertices itself, on the GPU.
+    public private(set) var drawArguments: DrawArguments?
+    /// How many of the last indices a GPU pass counted, drawn instead of `indexCount`, which is then
+    /// only their capacity.
+    public private(set) var indexedDrawArguments: IndexedDrawArguments?
+
+    /// Draws `points` from now on, in place of whatever points, bounds and indices this geometry
+    /// had: every attribute by its name. Attributes the geometry has under other names, such as
+    /// pieces' joints, stay. Draws already recorded keep the points they were recorded with.
+    ///
+    /// `indices` are the points to draw, in order, with their own count: nil draws every point in
+    /// order (as many as `points.drawArguments` counts, when a GPU pass counted them), and an empty
+    /// list draws nothing. With a strip primitive (`.lineStrip`, `.triangleStrip`), a uint32 index of
+    /// 0xFFFFFFFF (an int32 -1) restarts the strip. Every other index must name one of the points.
+    /// `indexedDrawArguments`, with `indices`, draws as many of them as a GPU pass counted
+    /// (see `GPUIndexPreparation`); `indices.count` is then their capacity.
+    public func setPoints(_ points: Points, indices: ElementBuffer? = nil, indexedDrawArguments: IndexedDrawArguments? = nil) {
+        // One change for the whole set: observers never see some slots from the old points and
+        // some from the new.
+        changeAttributes {
+            for name in pointNames where !points.attributes.contains(where: { $0.key == name }) {
+                removeAttribute(named: name)
+            }
+            // The same names as last time, as when a producer publishes every frame, keep their
+            // slots: each attribute replaces the one before it, and nothing is reassigned.
+            pointNames.removeAll(keepingCapacity: true)
+            for declared in points.attributes {
+                // `Points` validated these names together. Pieces' joints have slots of their own;
+                // only an attribute added separately under a name holding a custom slot, such as a
+                // tangent, could still leave one of these without a slot.
+                try! addAttribute(declared.attribute, named: declared.key)
+                pointNames.append(declared.key)
+            }
+        }
+
+        drawsNothing = indices?.count == 0
+        // Indices choose the points themselves, so a GPU count of the points doesn't apply to them.
+        drawArguments = indices == nil ? points.drawArguments : nil
+        self.indexedDrawArguments = indices == nil ? nil : indexedDrawArguments
+        setElements(indices)
+
+        suppliedBounds = points.bounds
     }
 
     open func setup() {
@@ -362,13 +475,18 @@ open class Geometry {
         updateBuffers()
     }
 
+    /// Builds any vertex data still waiting to be built on the CPU, without touching the GPU, as
+    /// `update()` would first: geometries that generate their data lazily override it. Called by
+    /// `snapshot(reusing:allocator:)`, so a geometry not yet drawn is taken whole.
+    open func prepareVertexData() {}
+
     open func encode(in context: EncodingContext) throws {}
 
     // MARK: - Bind
 
     /// Records this geometry's vertex buffers and its joint palette: the context's when a posed view
     /// gives one, otherwise its own when skinned.
-    final func recordBindings(in context: GeometryDrawContext) throws {
+    public final func recordBindings(in context: GeometryDrawContext) throws {
         if !vertexBufferBindingsAreCurrent {
             vertexBufferBindings = ContiguousArray(vertexBuffers
                 .map { (index: $0.key, buffer: $0.value, offset: vertexBufferOffsets[$0.key, default: 0]) }
@@ -399,7 +517,18 @@ open class Geometry {
     /// Records the draw call: over the context's elements when given, else indexed when there is
     /// an index buffer, otherwise by vertex count.
     final func recordDrawCall(in context: GeometryDrawContext) {
+        guard !drawsNothing else { return }
+        if let drawArguments, context.elements == nil {
+            context.drawPrimitives(type: primitiveType, indirectBuffer: drawArguments.buffer, indirectBufferOffset: drawArguments.offset)
+            return
+        }
         let elements = context.elements ?? self
+        if let indexedDrawArguments, context.elements == nil, let indexBuffer, let indexType {
+            context.drawIndexedPrimitives(type: primitiveType, indexType: indexType, indexBuffer: indexBuffer,
+                                          indexBufferOffset: indexBufferOffset + context.indexBufferOffset,
+                                          indirectBuffer: indexedDrawArguments.buffer, indirectBufferOffset: indexedDrawArguments.offset)
+            return
+        }
         if let indexBuffer = elements.indexBuffer, let indexType = elements.indexType {
             let indexCount = elements.indexCount
             if indexCount > 0 {
@@ -441,36 +570,120 @@ open class Geometry {
 
     // MARK: - Attributes
 
-    public func getAttribute(_ index: VertexAttributeIndex) -> VertexAttribute? {
-        vertexAttributes[index]
+    /// The attribute named `name`, or nil if this geometry has none.
+    public func getAttribute(named name: AttributeName) -> VertexAttribute? {
+        guard let index = binding(named: name)?.index else { return nil }
+        return vertexAttributes[index]
     }
 
-    public func addAttribute(_ attribute: VertexAttribute, for index: VertexAttributeIndex) {
+    public func hasAttribute(named name: AttributeName) -> Bool {
+        binding(named: name) != nil
+    }
+
+    /// Adds `attribute` under `name`, replacing the one with that name if there is one. A new name
+    /// gets its slot from `AttributeBindings`: a canonical name its fixed slot, a custom name a free
+    /// one. Throws `AttributeNameError`, and changes nothing, for a custom name that differs only by
+    /// case from one the geometry has, a Metal reserved word, or one past the last free slot: there
+    /// are at most `AttributeName.customIndices.count` custom names, fewer when canonical names hold
+    /// some of those slots. Canonical names with slots of their own (position, normal, texcoord,
+    /// color, joints, size, previous position) never throw.
+    public func addAttribute(_ attribute: VertexAttribute, named name: AttributeName) throws {
+        if let index = binding(named: name)?.index {
+            bind(attribute, at: index)
+            return
+        }
+        try AttributeBindings.validate(attributeBindings.lazy.map(\.key) + [name])
+        changeAttributes {
+            reassignBindings(adding: name)
+            // Validated above: every name has a slot.
+            guard let index = binding(named: name)?.index else { preconditionFailure("No slot for attribute \(name)") }
+            bind(attribute, at: index)
+        }
+    }
+
+    /// Removes the attribute named `name`, if there is one.
+    public func removeAttribute(named name: AttributeName) {
+        guard let index = binding(named: name)?.index else { return }
+        changeAttributes {
+            unbind(at: index)
+            reassignBindings(removing: name)
+        }
+    }
+
+    private func binding(named name: AttributeName) -> AttributeBinding? {
+        attributeBindings.first(where: { $0.key == name })
+    }
+
+    /// Gives every name its slot again after `name` is added or removed. Only a custom name can
+    /// move, when a canonical name takes or frees the slot it had; its attribute moves with it.
+    private func reassignBindings(adding added: AttributeName? = nil, removing removed: AttributeName? = nil) {
+        var names = ContiguousArray(attributeBindings.lazy.map(\.key).filter { $0 != removed })
+        if let added { names.append(added) }
+        AttributeBindings.assign(names, into: &reassignedBindings)
+
+        // Unbind every moved attribute before binding any, so two that swap slots don't overwrite each other.
+        var moved = ContiguousArray<(attribute: VertexAttribute, index: VertexAttributeIndex)>()
+        for old in attributeBindings {
+            guard let new = reassignedBindings.first(where: { $0.key == old.key }), new.index != old.index,
+                  let attribute = vertexAttributes[old.index]
+            else { continue }
+            moved.append((attribute, new.index))
+            unbind(at: old.index)
+        }
+        for move in moved { bind(move.attribute, at: move.index) }
+
+        swap(&attributeBindings, &reassignedBindings)
+        attributeNamesID = AttributeNamesRegistry.namesID(for: attributeBindings)
+        cachedAttributeLocations = nil
+    }
+
+    /// Puts `attribute` in slot `index`: every attribute gets there through a name.
+    private func bind(_ attribute: VertexAttribute, at index: VertexAttributeIndex) {
         let replacedAttribute = vertexAttributes[index]
+        // One published attribute replacing another with the same layout keeps the vertex
+        // descriptor as it is, so points published every frame don't rebuild it.
+        var keepsLayout = false
+        if let replacedPublished = replacedAttribute as? PublishedAttribute,
+           let published = attribute as? PublishedAttribute,
+           replacedPublished.layout == published.layout,
+           replacedPublished.stepRate == published.stepRate,
+           replacedPublished.stepFunction == published.stepFunction {
+            keepsLayout = true
+        }
         vertexAttributes[index] = attribute
         if let bufferAttribute = attribute as? BufferAttribute {
             bufferAttributes[index] = bufferAttribute
             interleavedAttributes.removeValue(forKey: index)
+            publishedAttributes.removeValue(forKey: index)
             bufferAttribute.observers.add(bufferObserver)
         } else if let interleavedBuffer = attribute as? InterleavedBufferAttribute {
             interleavedAttributes[index] = interleavedBuffer
             bufferAttributes.removeValue(forKey: index)
+            publishedAttributes.removeValue(forKey: index)
             interleavedBuffer.parent.observers.add(bufferObserver)
+        } else if let publishedAttribute = attribute as? PublishedAttribute {
+            publishedAttributes[index] = publishedAttribute
+            bufferAttributes.removeValue(forKey: index)
+            interleavedAttributes.removeValue(forKey: index)
         } else {
             bufferAttributes.removeValue(forKey: index)
             interleavedAttributes.removeValue(forKey: index)
+            publishedAttributes.removeValue(forKey: index)
         }
         if let replacedAttribute, replacedAttribute !== attribute {
             stopObservingIfUnused(replacedAttribute)
         }
+        attributesChanged(layoutChanged: !keepsLayout)
     }
 
-    public func removeAttribute(_ index: VertexAttributeIndex) {
+    private func unbind(at index: VertexAttributeIndex) {
         if let attribute = vertexAttributes[index] {
             vertexAttributes.removeValue(forKey: index)
             bufferAttributes.removeValue(forKey: index)
             interleavedAttributes.removeValue(forKey: index)
+            publishedAttributes.removeValue(forKey: index)
             stopObservingIfUnused(attribute)
+            attributesChanged(layoutChanged: true)
         }
     }
 
@@ -479,6 +692,93 @@ open class Geometry {
         vertexAttributes.removeAll()
         bufferAttributes.removeAll()
         interleavedAttributes.removeAll()
+        publishedAttributes.removeAll()
+        attributeBindings.removeAll()
+        attributeNamesID = 0
+        pointNames.removeAll()
+        drawsNothing = false
+        drawArguments = nil
+        indexedDrawArguments = nil
+        attributesChanged(layoutChanged: true)
+    }
+
+    /// Where the attribute named `key` is bound, or nil if this geometry has none. For renderers
+    /// that bind or read attributes themselves.
+    public func location(of key: AttributeName) -> AttributeLocation? {
+        attributeLocations.first(where: { $0.key == key })
+    }
+
+    private var cachedAttributeLocations: ContiguousArray<AttributeLocation>?
+    /// Every attribute's location, in `attributeBindings`' order: built with the vertex descriptor
+    /// and kept until the layout or the names change, so a draw reads it without building anything.
+    /// `DrawLayout` carries it to materials that read attributes themselves.
+    public var attributeLocations: ContiguousArray<AttributeLocation> {
+        if let cached = cachedAttributeLocations { return cached }
+        let descriptor = vertexDescriptor
+        var locations = ContiguousArray<AttributeLocation>()
+        locations.reserveCapacity(attributeBindings.count)
+        for binding in attributeBindings {
+            guard let attribute = vertexAttributes[binding.index] else { continue }
+            let published = attribute as? PublishedAttribute
+            if let described = descriptor.attributes[binding.index.rawValue], described.format != .invalid {
+                locations.append(AttributeLocation(
+                    key: binding.key, index: binding.index,
+                    bufferIndex: VertexBufferIndex(rawValue: described.bufferIndex) ?? binding.index.bufferIndex,
+                    byteOffset: described.offset, byteStride: descriptor.layouts[described.bufferIndex]?.stride ?? 0,
+                    vertexFormat: described.format, scalar: published?.layout.scalar, components: published?.layout.components ?? 0))
+            } else if let published {
+                // Pulled: bound at its own offset, read by its shader with its own stride.
+                locations.append(AttributeLocation(
+                    key: binding.key, index: binding.index, bufferIndex: binding.index.bufferIndex,
+                    byteOffset: 0, byteStride: published.layout.byteStride,
+                    vertexFormat: nil, scalar: published.layout.scalar, components: published.layout.components))
+            }
+        }
+        cachedAttributeLocations = locations
+        return locations
+    }
+
+    /// Runs `changes`, a series of attribute changes, and announces them once when it returns,
+    /// so observers see the final state, never one partway through.
+    public func changeAttributes(_ changes: () throws -> Void) rethrows {
+        attributeChangeDepth += 1
+        defer {
+            attributeChangeDepth -= 1
+            if attributeChangeDepth == 0, let layoutChanged = pendingAttributeChange {
+                pendingAttributeChange = nil
+                announceAttributeChange(layoutChanged: layoutChanged)
+            }
+        }
+        try changes()
+    }
+
+    /// Called after an attribute change, once `vertexAttributes` and the typed tables the vertex
+    /// descriptor is built from all hold it. Inside `changeAttributes`, held until it ends.
+    private func attributesChanged(layoutChanged: Bool) {
+        if layoutChanged {
+            // Cleared now as well as when announced: anything reading the descriptor in between
+            // builds it from the tables as they now are, and the announcement clears that too.
+            cachedVertexDescriptor = nil
+            cachedAttributeLocations = nil
+        }
+        if attributeChangeDepth > 0 {
+            pendingAttributeChange = (pendingAttributeChange ?? false) || layoutChanged
+        } else {
+            announceAttributeChange(layoutChanged: layoutChanged)
+        }
+    }
+
+    private func announceAttributeChange(layoutChanged: Bool) {
+        if layoutChanged {
+            cachedVertexDescriptor = nil
+            cachedAttributeLocations = nil
+            // Slots can move or disappear. Rebuild these derived bindings on update;
+            // attributes retain their existing buffers and do not need another upload.
+            vertexBuffers.removeAll(keepingCapacity: true)
+            vertexBufferOffsets.removeAll(keepingCapacity: true)
+        }
+        // Tells meshes, which read the new layout at once: last, so they read a finished one.
+        _updateVertexBuffers = true
     }
 
     /// Unregisters from the buffers behind every attribute.
@@ -508,10 +808,6 @@ open class Geometry {
         }
     }
 
-    public func hasAttribute(_ index: VertexAttributeIndex) -> Bool {
-        return vertexAttributes[index] != nil
-    }
-
     // MARK: - Update Buffers
 
     private func updateBuffers() {
@@ -535,6 +831,9 @@ open class Geometry {
         for attribute in interleavedAttributes.values {
             setupInterleavedBufferAttribute(device, attribute: attribute)
         }
+        for (attributeIndex, attribute) in publishedAttributes {
+            setupPublishedAttribute(attribute, for: attributeIndex)
+        }
     }
 
     // MARK: - Setup Index Buffer
@@ -547,7 +846,7 @@ open class Geometry {
         }
 
         indexBuffer = elementBuffer.getBuffer(device: context.device)
-        indexBufferOffset = 0
+        indexBufferOffset = elementBuffer.byteOffset
     }
 
     // MARK: - Setup Vertex Attributes
@@ -587,6 +886,16 @@ open class Geometry {
         }
     }
 
+    /// Binds a published attribute's buffer as it is, at its layout's offset: nothing to upload.
+    private func setupPublishedAttribute(_ attribute: PublishedAttribute, for index: VertexAttributeIndex) {
+        let bufferIndex = index.bufferIndex
+        guard vertexBuffers[bufferIndex] !== attribute.buffer
+              || vertexBufferOffsets[bufferIndex] != attribute.layout.byteOffset
+        else { return }
+        vertexBuffers[bufferIndex] = attribute.buffer
+        vertexBufferOffsets[bufferIndex] = attribute.layout.byteOffset
+    }
+
     // MARK: - Vertex Descriptor
 
     open func generateVertexDescriptor() -> MTLVertexDescriptor {
@@ -616,6 +925,22 @@ open class Geometry {
             descriptor.layouts[bufferIndex].stride = interleavedBuffer.stride
             descriptor.layouts[bufferIndex].stepRate = interleavedBuffer.stepRate
             descriptor.layouts[bufferIndex].stepFunction = interleavedBuffer.stepFunction
+        }
+
+        // A pulled attribute is bound but not described: its shader reads the buffer itself.
+        // The buffer is bound at the layout's offset, so the attribute starts at 0 within it.
+        for (attributeIndex, publishedAttribute) in publishedAttributes {
+            guard let format = publishedAttribute.layout.vertexFormat else { continue }
+            let index = attributeIndex.rawValue
+            let bufferIndex = attributeIndex.bufferIndex.rawValue
+
+            descriptor.attributes[index].format = format
+            descriptor.attributes[index].offset = 0
+            descriptor.attributes[index].bufferIndex = bufferIndex
+
+            descriptor.layouts[bufferIndex].stride = publishedAttribute.layout.byteStride
+            descriptor.layouts[bufferIndex].stepRate = publishedAttribute.stepRate
+            descriptor.layouts[bufferIndex].stepFunction = publishedAttribute.stepFunction
         }
 
         return descriptor
@@ -679,11 +1004,27 @@ open class Geometry {
 
     // MARK: - Bounds
 
-    open func computeBounds() -> Bounds {
+    /// The geometry's box, the one function every reader of a geometry's bounds goes through: posed
+    /// when skinned, otherwise its rest box (see `restBounds()`). A skinned geometry is boxed joint
+    /// by joint when its rest positions are on the CPU, and otherwise its whole rest box is moved by
+    /// every joint, which is looser but never smaller. Nil when neither box can be known.
+    open func computeBounds() -> Bounds? {
         if isSkinned, let jointPalette {
             if let jointRestBounds = skinningSource.jointRestBounds() {
                 return Self.posedBounds(jointRestBounds: jointRestBounds, palette: jointPalette)
             }
+            return skinningSource.restBounds().map { Self.posedBounds(jointRestBounds: Array(repeating: $0, count: jointPalette.matrices.count),
+                                                                      palette: jointPalette) }
+        }
+        return restBounds()
+    }
+
+    /// The box around the unposed positions: `suppliedBounds` when given, else the triangle
+    /// hierarchy's root box when one is current, else a scan of the CPU positions. Nil for
+    /// positions with no CPU copy and no box given, such as points a GPU pass wrote.
+    func restBounds() -> Bounds? {
+        if let suppliedBounds {
+            return suppliedBounds
         }
         // Bounds are needed by culling on every geometry change. Reuse a current hierarchy,
         // but never build one just for its root box: a position scan is enough.
@@ -722,12 +1063,13 @@ open class Geometry {
             }
         }
 
-        return createBounds()
+        return nil
     }
 
     // MARK: - Intersects
 
     public func intersects(ray: Ray) -> Bool {
+        guard let bounds else { return false }
         return rayBoundsIntersect(ray, bounds)
     }
 
@@ -758,8 +1100,8 @@ open class Geometry {
     /// CPU-readable positions, joint indices (UShort4) and weights (Float4).
     func jointRestBounds() -> [Bounds]? {
         if let jointRestBoundsCache { return jointRestBoundsCache }
-        guard let jointIndices = getAttribute(.JointIndices) as? UShort4BufferAttribute,
-              let jointWeights = getAttribute(.JointWeights) as? Float4BufferAttribute,
+        guard let jointIndices = getAttribute(named: .jointIndices) as? UShort4BufferAttribute,
+              let jointWeights = getAttribute(named: .jointWeights) as? Float4BufferAttribute,
               let restPositions = Self.restPositions(of: self)
         else { return nil }
         var boxes: [Bounds] = []
@@ -815,8 +1157,8 @@ open class Geometry {
     /// Each vertex's posed position, packed xyz: the weighted sum of its joints' current
     /// matrices applied to its rest position, as `satinSkinMatrix` in Skinning.metal computes it.
     private static func skinnedPositions(of geometry: Geometry, palette: JointPalette) -> [Float]? {
-        guard let jointIndices = geometry.getAttribute(.JointIndices) as? UShort4BufferAttribute,
-              let jointWeights = geometry.getAttribute(.JointWeights) as? Float4BufferAttribute,
+        guard let jointIndices = geometry.getAttribute(named: .jointIndices) as? UShort4BufferAttribute,
+              let jointWeights = geometry.getAttribute(named: .jointWeights) as? Float4BufferAttribute,
               let restPositions = restPositions(of: geometry)
         else { return nil }
         let joints = palette.matrices
@@ -843,7 +1185,7 @@ open class Geometry {
 
     /// Rest positions from a Float3 or Float4 buffer attribute or an interleaved one.
     private static func restPositions(of geometry: Geometry) -> [simd_float3]? {
-        switch geometry.getAttribute(.Position) {
+        switch geometry.getAttribute(named: .position) {
         case let attribute as Float3BufferAttribute:
             return attribute.data
         case let attribute as PackedFloat3BufferAttribute:

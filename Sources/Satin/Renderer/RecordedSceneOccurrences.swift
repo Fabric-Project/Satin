@@ -11,8 +11,8 @@ import SatinCore
 struct RecordedShadowOccurrence {
     let packets: Range<Int>
     let occurrence: Renderable.Occurrence
-    let bounds: Bounds
-    let frustumCulled: Bool
+    /// Nil when it is never culled (`Renderable.cullingBounds`).
+    let cullingBounds: Bounds?
 }
 
 /// A light's values and views, independent of the live light modified by the next iteration.
@@ -56,6 +56,8 @@ final class RecordedLightOccurrence: Light {
         intensity = light.intensity
         localMatrix = light.worldMatrix
         castShadow = light.castShadow
+        // A hidden light records as it draws: dark, its shadow kept but not drawn.
+        keptHidden = light.keptHidden
         if light.castShadow && light.shadow.enabled {
             let source = light.shadow
             let captured = try RecordedShadow(source, context: light.context)

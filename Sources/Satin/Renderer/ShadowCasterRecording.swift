@@ -96,8 +96,7 @@ final class ShadowCasterRecording {
         casters.removeAll(keepingCapacity: true)
         for renderable in renderables where renderable.castShadow {
             var reached = allPasses
-            if renderable.frustumCulled {
-                let bounds = renderable.worldBounds
+            if let bounds = renderable.cullingBounds {
                 reached = 0
                 var shadowReaches = false
                 for (index, pass) in passes.enumerated() {
@@ -140,9 +139,9 @@ final class ShadowCasterRecording {
                 }
             }
             for occurrence in occurrences {
-                if occurrence.frustumCulled {
-                    guard pass.shadow.mayReach(occurrence.bounds),
-                          frusta[index].mayContain(occurrence.bounds) else { continue }
+                if let bounds = occurrence.cullingBounds {
+                    guard pass.shadow.mayReach(bounds),
+                          frusta[index].mayContain(bounds) else { continue }
                 }
                 let uniforms = try recorder.reserveVertexUniforms(occurrence: occurrence.occurrence,
                                                                viewCount: max(1, context.vertexAmplificationCount),

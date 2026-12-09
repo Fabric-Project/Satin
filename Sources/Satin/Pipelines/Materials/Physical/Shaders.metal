@@ -74,7 +74,7 @@ vertex CustomVertexData physicalVertex(
 
     out.worldPosition = worldPosition.xyz;
     out.cameraPosition = vertexUniforms[amp_id].worldCameraPosition.xyz;
-    out.pointSize = uniforms.pointSize;
+    out.pointSize = SATIN_POINT_SIZE(in, uniforms.pointSize);
 #if defined(HAS_TRANSMISSION)
     float3 modelScale;
     modelScale.x = length(modelMatrix[0].xyz);
@@ -89,6 +89,17 @@ vertex CustomVertexData physicalVertex(
 #endif
 
     return out;
+}
+
+fragment void physicalShadowFragment(
+    CustomVertexData in [[stage_in]],
+    // Only the maps alpha reads: `PbrTextures.metal` is included once, by the fragment below.
+    texture2d<float> baseColorMap [[texture(PBRTextureBaseColor)]],
+    texture2d<float> alphaMap [[texture(PBRTextureAlpha)]],
+    constant PhysicalUniforms &uniforms [[buffer(FragmentBufferMaterialUniforms)]]
+    SATIN_POINT_SPRITE_FRAGMENT_DATA
+    SATIN_SHADOW_ALPHA_FRAGMENT_DATA) {
+#include "Chunks/PbrShadowAlpha.metal"
 }
 
 fragment FragmentOutput physicalFragment(
@@ -106,11 +117,21 @@ fragment FragmentOutput physicalFragment(
 #endif
 #include "Chunks/PbrTextures.metal"
     constant PhysicalUniforms &uniforms [[buffer(FragmentBufferMaterialUniforms)]]
+    SATIN_POINT_SPRITE_FRAGMENT_DATA
+    SATIN_SHADOW_ALPHA_FRAGMENT_DATA
     SATIN_ALPHA_OIT_FRAGMENT_DATA) {
     float4 outColor;
 
 #include "Chunks/PixelInfoInit.metal"
 #include "Chunks/PbrInit.metal"
+#if defined(SATIN_POINT_SPRITE_ENABLED)
+    {
+        const float4 sprited = SATIN_POINT_SPRITE(float4(pixel.material.baseColor, pixel.material.alpha));
+        pixel.material.baseColor = sprited.rgb;
+        pixel.material.alpha = sprited.a;
+    }
+#endif
+#include "Chunks/PbrAlphaCutoff.metal"
 
     SurfaceOutput surface;
 #include "Chunks/PixelInfoSurfaceOutput.metal"

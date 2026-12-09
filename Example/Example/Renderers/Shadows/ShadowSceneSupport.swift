@@ -95,7 +95,7 @@ final class StandardShadowSceneContent {
         cycloramaMesh.cullMode = .none
 
         baseMesh.label = "Base"
-        baseMesh.position.y = -1.0 + baseMesh.bounds.size.y / 2.0
+        baseMesh.position.y = -1.0 + (baseMesh.bounds?.size.y ?? 0) / 2.0
         baseMesh.castShadow = true
         baseMesh.receiveShadow = true
 

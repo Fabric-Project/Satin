@@ -96,12 +96,13 @@ public struct GeometryDrawContext {
     public let elements: Geometry?
     /// A palette replacing the geometry's own, from a posed view of it; nil uses its own.
     public let jointPalette: JointPalette?
+    let indirectArguments: (buffer: MTLBuffer, offset: Int)?
     let recorder: PacketRecorder
 
     /// This context with `jointPalette` replacing the geometry's palette.
     func replacingJointPalette(_ jointPalette: JointPalette?) -> GeometryDrawContext {
         GeometryDrawContext(pass: pass, instanceCount: instanceCount, indexBufferOffset: indexBufferOffset, vertexStart: vertexStart,
-                            elements: elements, jointPalette: jointPalette, recorder: recorder)
+                            elements: elements, jointPalette: jointPalette, indirectArguments: indirectArguments, recorder: recorder)
     }
     var storage: PacketStorage { recorder.storage }
 
@@ -117,10 +118,28 @@ public struct GeometryDrawContext {
     }
 
     public func drawPrimitives(type: MTLPrimitiveType, vertexStart: Int, vertexCount: Int, instanceCount: Int) {
+        if let arguments = indirectArguments {
+            drawPrimitives(type: type, indirectBuffer: arguments.buffer, indirectBufferOffset: arguments.offset)
+            return
+        }
         storage.finishPacket(drawCall: .primitives(type, vertexStart: vertexStart, vertexCount: vertexCount, instanceCount: instanceCount))
     }
 
+    /// Draws as many vertices as the GPU wrote into `indirectBuffer`'s `MTLDrawPrimitivesIndirectArguments`
+    /// at `indirectBufferOffset`, so a count a compute pass produced needs no readback.
+    public func drawPrimitives(type: MTLPrimitiveType, indirectBuffer: MTLBuffer, indirectBufferOffset: Int) {
+        let indirectBuffer = indirectArguments?.buffer ?? indirectBuffer
+        let indirectBufferOffset = indirectArguments?.offset ?? indirectBufferOffset
+        let indirectBufferIndex = storage.appendIndexBuffer(indirectBuffer)
+        storage.finishPacket(drawCall: .indirectPrimitives(type, indirectBufferIndex: indirectBufferIndex, indirectBufferOffset: indirectBufferOffset))
+    }
+
     public func drawIndexedPrimitives(type: MTLPrimitiveType, indexCount: Int, indexType: MTLIndexType, indexBuffer: MTLBuffer, indexBufferOffset: Int, instanceCount: Int) {
+        if let arguments = indirectArguments {
+            drawIndexedPrimitives(type: type, indexType: indexType, indexBuffer: indexBuffer, indexBufferOffset: indexBufferOffset,
+                                  indirectBuffer: arguments.buffer, indirectBufferOffset: arguments.offset)
+            return
+        }
         let indexBufferIndex = storage.appendIndexBuffer(indexBuffer)
         storage.finishPacket(drawCall: .indexedPrimitives(
             type,
@@ -130,6 +149,19 @@ public struct GeometryDrawContext {
             indexBufferOffset: indexBufferOffset,
             instanceCount: instanceCount
         ))
+    }
+
+    /// Draws as many of `indexBuffer`'s indices as the GPU wrote into `indirectBuffer`'s
+    /// `MTLDrawIndexedPrimitivesIndirectArguments` at `indirectBufferOffset`, with no readback.
+    public func drawIndexedPrimitives(type: MTLPrimitiveType, indexType: MTLIndexType, indexBuffer: MTLBuffer, indexBufferOffset: Int,
+                                      indirectBuffer: MTLBuffer, indirectBufferOffset: Int) {
+        let indexBufferIndex = storage.appendIndexBuffer(indexBuffer)
+        let indirectBuffer = indirectArguments?.buffer ?? indirectBuffer
+        let indirectBufferOffset = indirectArguments?.offset ?? indirectBufferOffset
+        let indirectBufferIndex = storage.appendIndexBuffer(indirectBuffer)
+        storage.finishPacket(drawCall: .indirectIndexedPrimitives(type, indexType: indexType, indexBufferIndex: indexBufferIndex,
+                                                                  indexBufferOffset: indexBufferOffset,
+                                                                  indirectBufferIndex: indirectBufferIndex, indirectBufferOffset: indirectBufferOffset))
     }
 
     /// Binds `buffer` for a mesh-shader pipeline's object stage.
@@ -199,9 +231,9 @@ public struct RenderableDrawContext {
 
     /// The context for drawing a geometry in this pass: over `elements`' indices when given, as a
     /// submesh draws its mesh's vertices.
-    public func geometryContext(instanceCount: Int, indexBufferOffset: Int = 0, vertexStart: Int = 0, elements: Geometry? = nil) -> GeometryDrawContext {
+    public func geometryContext(instanceCount: Int, indexBufferOffset: Int = 0, vertexStart: Int = 0, elements: Geometry? = nil, indirectArguments: (buffer: MTLBuffer, offset: Int)? = nil) -> GeometryDrawContext {
         GeometryDrawContext(pass: pass, instanceCount: instanceCount, indexBufferOffset: indexBufferOffset, vertexStart: vertexStart,
-                            elements: elements, jointPalette: nil, recorder: recorder)
+                            elements: elements, jointPalette: nil, indirectArguments: indirectArguments, recorder: recorder)
     }
 
     /// Set `copyOnRecordLength` for CPU-readable data that will change before this draw completes:

@@ -56,8 +56,10 @@ public final class TessellationGeometry: Geometry {
     public init(baseGeometry: Geometry) {
         self.baseGeometry = baseGeometry
         super.init(context: baseGeometry.context, primitiveType: baseGeometry.primitiveType, windingOrder: baseGeometry.windingOrder)
-        for (index, attribute) in baseGeometry.vertexAttributes {
-            addAttribute(attribute, for: index)
+        for binding in baseGeometry.attributeBindings {
+            if let attribute = baseGeometry.getAttribute(named: binding.key) {
+                try! addAttribute(attribute, named: binding.key)
+            }
         }
 
         if let elementBuffer = baseGeometry.elementBuffer {

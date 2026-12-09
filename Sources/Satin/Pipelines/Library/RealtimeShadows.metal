@@ -92,8 +92,8 @@ inline float calculateDirectShadow(
     }
 
     const ShadowData shadow = shadowData[shadowIndex];
-    const int matrixIndex = int(shadow.indices.y);
-    const int textureIndex = int(shadow.indices.x);
+    int matrixIndex = int(shadow.indices.y);
+    int textureIndex = int(shadow.indices.x);
     const int viewCount = int(shadow.indices.z);
     const float3 biasedPosition = worldPosition + surfaceNormal * shadow.parameters.z;
 
@@ -101,14 +101,11 @@ inline float calculateDirectShadow(
 
     if (viewCount > 1) {
         const int faceIndex = getPointShadowFace(biasedPosition - light.position.xyz);
-        const int pointMatrixIndex = matrixIndex + faceIndex;
-        const int pointTextureIndex = textureIndex + faceIndex;
-        if (pointMatrixIndex >= DIRECT_SHADOW_TEXTURE_COUNT || pointTextureIndex >= DIRECT_SHADOW_TEXTURE_COUNT) {
+        matrixIndex += faceIndex;
+        textureIndex += faceIndex;
+        if (matrixIndex >= DIRECT_SHADOW_TEXTURE_COUNT || textureIndex >= DIRECT_SHADOW_TEXTURE_COUNT) {
             return shadowIdentity();
         }
-
-        const float4 shadowCoord = shadowMatrices[pointMatrixIndex] * float4(biasedPosition, 1.0);
-        return calculateShadow(shadowCoord, shadowTextures[pointTextureIndex], shadow, shadowSampler);
     }
 
     const float4 shadowCoord = shadowMatrices[matrixIndex] * float4(biasedPosition, 1.0);

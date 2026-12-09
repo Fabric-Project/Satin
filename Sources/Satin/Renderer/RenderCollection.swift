@@ -115,6 +115,15 @@ final class RenderCollection {
         storage.reset()
     }
 
+    /// Keeps a hidden light's slot among the lights, where it would be were it seen, dark and with
+    /// no shadow drawn: see `Light.keptHidden`.
+    func collectHidden(light: Light) {
+        light.shadowIndex = -1
+        light.projectorIndex = -1
+        light.keptHidden = true
+        storage.lights.append(light)
+    }
+
     func includeLights(_ occurrences: [RecordedLightOccurrence]) {
         storage.lights.append(contentsOf: occurrences)
     }
@@ -125,6 +134,7 @@ final class RenderCollection {
         if let light {
             light.shadowIndex = -1
             light.projectorIndex = -1
+            light.keptHidden = false
         }
         storage.collect(object: object, renderable: renderable,
                         renderLayer: renderable?.renderLayer.rawValue ?? 0,

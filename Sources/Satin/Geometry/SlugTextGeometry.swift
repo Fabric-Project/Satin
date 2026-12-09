@@ -121,11 +121,11 @@ public final class SlugTextGeometry: Geometry {
         self.lineSpacing = lineSpacing
         super.init(context: context)
 
-        addAttribute(positionBuffer, for: .Position)
-        addAttribute(glyphDataBuffer, for: .Custom0)
-        addAttribute(glyphBoundsBuffer, for: .Custom1)
-        addAttribute(inverseJacobianBuffer, for: .Custom2)
-        addAttribute(bandTransformBuffer, for: .Custom3)
+        try! addAttribute(positionBuffer, named: .position)
+        try! addAttribute(glyphDataBuffer, named: .custom("glyphData"))
+        try! addAttribute(glyphBoundsBuffer, named: .custom("glyphBounds"))
+        try! addAttribute(inverseJacobianBuffer, named: .custom("inverseJacobian"))
+        try! addAttribute(bandTransformBuffer, named: .custom("bandTransform"))
         setElements(indexElementBuffer)
 
         updateGeometryData()
@@ -255,6 +255,10 @@ public final class SlugTextGeometry: Geometry {
     override public func update() {
         updateGeometryData()
         super.update()
+    }
+
+    override public func prepareVertexData() {
+        updateGeometryData()
     }
 
     private func assignBuffers() {

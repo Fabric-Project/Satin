@@ -53,27 +53,20 @@ public func injectDefines(source: inout String, defines: [ShaderDefine]) {
 
 // MARK: - Vertex, VertexData, VertexUniforms, Vertex Shader
 
-public func injectVertex(source: inout String, vertexDescriptor: MTLVertexDescriptor) {
+/// The `Vertex` struct a shader reads with `[[stage_in]]`: one field per attribute the vertex
+/// descriptor describes, named after the attribute (`in.normal`, `in.size`, `in.trailAge`), at the
+/// slot its binding gave it. A custom name that isn't a shader identifier gets no field.
+public func injectVertex(source: inout String, vertexDescriptor: MTLVertexDescriptor,
+                         attributeBindings: ContiguousArray<AttributeBinding> = []) {
     var vertexSource: String?
-    if vertexDescriptor == SatinVertexDescriptor() {
+    // Satin's own layout under canonical names reads the shared struct, as it always has.
+    if vertexDescriptor == SatinVertexDescriptor(), !attributeBindings.contains(where: { $0.key.standardIndex == nil }) {
         vertexSource = VertexSource.get()
     } else {
-        var attributeDataType: [String] = []
-        var attributeName: [String] = []
-        var attributeAttribute: [String] = []
-
-        for index in VertexAttributeIndex.allCases {
-            let format = vertexDescriptor.attributes[index.rawValue].format
-            if let dataType = format.dataType {
-                attributeDataType.append(dataType)
-                attributeName.append(index.name)
-                attributeAttribute.append(index.description)
-            }
-        }
-
         var structMembers: [String] = []
-        for i in 0 ..< attributeDataType.count {
-            structMembers.append("\t\(attributeDataType[i]) \(attributeName[i]) [[attribute(VertexAttribute\(attributeAttribute[i]))]];")
+        AttributeBindings.forEachShaderName(descriptor: vertexDescriptor, bindings: attributeBindings) { name, index in
+            guard let dataType = vertexDescriptor.attributes[index.rawValue].format.dataType else { return }
+            structMembers.append("\t\(dataType) \(name) [[attribute(\(index.rawValue))]];")
         }
 
         if !structMembers.isEmpty {

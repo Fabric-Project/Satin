@@ -77,6 +77,11 @@ open class Renderable : Object {
     /// cover what is drawn. Bounds that are empty or not finite are never culled.
     public var frustumCulled = true
 
+    /// The box passes may cull this renderable by: its own box in world space (`ownWorldBounds`),
+    /// when it asks to be culled and that box is known. Nil, such as for a mesh of points a GPU pass
+    /// wrote with no box given, means it is never culled.
+    public final var cullingBounds: Bounds? { frustumCulled ? ownWorldBounds : nil }
+
 
     open var cullMode: MTLCullMode = .back
 

@@ -15,8 +15,14 @@ public final class IntParameter: GenericParameterWithMinMax<Int> {
     override public var stride: Int { return MemoryLayout<Int32>.stride }
     override public var alignment: Int { return MemoryLayout<Int32>.alignment }
 
+    /// Without a range, a slider takes 0...1 and an input field takes all an int32 holds, which is
+    /// what a shader reads: a field is clamped to its range, and 0...1 would hold a count to 0 or 1.
     public convenience init(_ label: String, _ value: ValueType, _ controlType: ControlType = .none, _ description:String = "") {
-        self.init(label, value, 0, 1, controlType, description)
+        if controlType == .inputfield {
+            self.init(label, value, Int(Int32.min), Int(Int32.max), controlType, description)
+        } else {
+            self.init(label, value, 0, 1, controlType, description)
+        }
     }
 
     override public func writeData(pointer: UnsafeMutableRawPointer, offset: inout Int) -> UnsafeMutableRawPointer {

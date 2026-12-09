@@ -2,6 +2,26 @@
 
 Satin now records every draw into plain-data render packets and encodes them per pass, instead of each object encoding itself into the live render encoder. Rendering the same scene more than once a frame (an Iterator, a render-to-texture) uses one **submission** with a **record** per iteration, in place of repeated encoding. This guide lists every public change and what to write instead.
 
+## Easing functions in Metal
+
+`Easing.metal`'s functions are renamed to `ease` plus the Swift case's name and take only `t` from 0 to 1: `inOutQuad(t)` → `easeInOutQuad(t)`, `linear(t)` → `easeLinear(t)`. The four-argument `(t, b, c, d)` forms are gone: write `b + c * easeInOutQuad(t / d)`. From Swift, `easing.metalFunctionName` names the function for generated source. Curves whose old Metal formula differed from Swift's now match Swift.
+
+## Named attributes
+
+Attributes are added and found by name; slots are Satin's to assign.
+
+- `geometry.addAttribute(attribute, for: .Normal)` → `geometry.addAttribute(attribute, named: .normal)`. Likewise `getAttribute(named:)`, `hasAttribute(named:)`, `removeAttribute(named:)`.
+- A custom slot you used for your own data (`for: .Custom0`) becomes a custom name: `named: .custom("myData")`. Read it in a shader as `in.myData`, or its buffer at `SATIN_BUFFER_MYDATA`; from Swift, `geometry.location(of: .custom("myData"))`.
+- `PointAttribute` is now `AttributeName`. `points.slots` is gone: use `AttributeBindings.bindings(for: points)`.
+- `geometry.vertexAttributes[slot]` → `geometry.getAttribute(named:)`; iterate `geometry.attributeBindings` for every name.
+- `material.vertexDescriptor` and `shader.vertexDescriptor` are read-only. `material.vertexDescriptor = geometry.vertexDescriptor` → `material.setVertexLayout(of: geometry)`, which brings the attributes' names with the layout. For a layout with no Satin geometry behind it (buffers you bind yourself), describe it with a `Geometry` that holds no vertices, as `ARLidarMesh` does. `ARLidarMeshVertexDescriptor()` is removed.
+- Shaders: `in.custom9` → `in.size`, `in.custom10` → `in.previousPosition`; `HAS_CUSTOM9` → `HAS_SIZE`, `HAS_CUSTOM10` → `HAS_PREVIOUSPOSITION`. StrokeGeometry's `in.custom0`–`in.custom2` → `in.strokeShape`, `in.strokeCore`, `in.strokeNeighbor`.
+- Rebuild every plugin against the new Satin: public types changed.
+
+## GPU-authored point strips
+
+Exhaustive switches over `PointTopology` must handle `.gpuStrips(GPUPointStrips)`. A producer supplies ordered, nonoverlapping 16-byte records (`uint4(start, count, closed, 0)`) and uint32 indices separated/padded with `UInt32.max` restarts. Ranges and indices must stay within live points. Publish new immutable buffers for each result; validation checks buffer extents, not GPU contents. `Points.drawArguments` is allowed with GPU strips and counts packed live points. Strip draws use the supplied index buffer, while point/list draws use the live count. GPU tessellation accepts these strips; CPU tessellation returns nil. `ElementBuffer(adopting:type:count:)` is available for GPU-written indices.
+
 ## Encoding happens on the thread that draws
 
 Satin encodes into the caller's command buffer on the thread that calls it. Raw Metal, MPS and Satin work in that buffer keep call order. Each scene and its renderer have one execution owner; concurrent mutation is not supported. Thread scheduling and UI-to-execution handoff are deferred.
@@ -130,6 +150,8 @@ Light, shadow and projector pass data now use arena snapshots instead of advanci
 - **Geometry bindings now follow the material's.** A slot both bind takes the geometry's. Satin's own slots don't overlap; check custom material bindings at vertex attribute slots.
 - `JointPalette(device:jointCount:maxBuffersInFlight:encodesPerFrame:)` → `JointPalette(jointCount:)`. `buffer`, `offset`, `index` and `joints` are gone; `matrices` holds the pose. `update(matrices:)` and `reset(matrices:)` are unchanged at the call site.
 - Tessellation: `TessellationProcessor.factorsBuffer` is gone. A `Tessellator` writes to `factorsDestination` (set by `TessellationMesh` per encode). Turning `tessellate` off freezes the factors into a buffer of their own.
+- **Bounds are optional.** `Geometry.bounds` and `Object.bounds`, `localBounds` and `worldBounds` are `Bounds?`: nil when unknown, as for a geometry drawn from published positions without `suppliedBounds`. Unwrap where you read them (`guard let bounds = geometry.bounds`), or fall back to a box of your own. A renderable whose box is unknown is never frustum culled (`Renderable.cullingBounds` is nil), and a parent's `worldBounds` leaves unknown children out. To give published or GPU-written positions a box, set `Geometry.suppliedBounds`.
+- `InterleavedBuffer.updateData(data:stride:count:source:)` takes `UnsafeMutableRawPointer?`, matching `ElementBuffer.updateData`; nil leaves the buffer without contents. Calls passing a pointer compile unchanged.
 
 
 `Mesh.geometry` is a `Geometry`, no longer `Geometry!`: every mesh has one, a decoded mesh an empty geometry of its context. Drop `?` and `!` where you read it. `BindableBuffer.buffer` is a `let` set by `init(buffer:)`, no longer `MTLBuffer!`. `Renderable.opaque` no longer traps for a renderable without a material of its own (a mesh whose submeshes carry the materials): it counts as opaque.
@@ -269,3 +291,7 @@ The view renderer's existing error boundary reports failures through `errorDeleg
 ## Named material textures share binding storage
 
 The named texture properties on post-processing, motion-blur and AR post materials read and write the material's retained fragment texture slot directly. Replacing or clearing that slot with `set(_:index:)` is visible through the named property too; no separate `unowned` texture alias remains. Recorded packets still retain the textures captured at record time, independently of later material changes.
+
+## Draw layouts state points
+
+`DrawLayout.init` takes `points:`, whether the mesh draws points, which selects a material's point sprite variant. Pass `geometry.primitiveType == .point`, or the `points` of the layout being copied.

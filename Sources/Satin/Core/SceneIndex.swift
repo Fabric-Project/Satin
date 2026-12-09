@@ -40,6 +40,10 @@ public final class SceneIndex {
     public let environments: [IBLEnvironment]
     public let cameras: [Camera]
 
+    /// The entries holding lights, ascending: where a hidden subtree's lights are found without
+    /// walking it.
+    let lightEntryIndices: [Int]
+
     /// Branches left out because they would re-enter an object already on their path.
     public let skippedCycles: Int
 
@@ -90,6 +94,7 @@ public final class SceneIndex {
         self.entries = entries
         self.renderables = entries.compactMap(\.renderable)
         self.lights = entries.compactMap(\.light)
+        self.lightEntryIndices = entries.indices.filter { entries[$0].light != nil }
         self.environments = entries.compactMap(\.environment)
         self.cameras = entries.compactMap { $0.object as? Camera }
         self.skippedCycles = skippedCycles

@@ -30,10 +30,11 @@ public struct LoadedAsset {
 /// the model several times; instance matrices apply in each mesh's own space.
 ///
 /// `mergeStaticMeshes` joins meshes that draw alike into one mesh each (see
-/// `mergeStaticMeshes(_:cellsAlongLongestSide:context:textureLoader:record:)`), only within each of a
+/// `mergeStaticMeshes(_:cellsAlongLongestSide:instanced:context:textureLoader:record:)`), only within each of a
 /// grid of `mergeCells` cells along the model's longest side, so culling can still skip what is
 /// out of view; 1 merges across the whole model. Fewer draws, the same pixels, but the
-/// joined meshes no longer exist on their own. Ignored when `instanced`.
+/// joined meshes no longer exist on their own. With `instanced`, each merged mesh is an
+/// `InstancedMesh` of one instance too.
 public func loadAnimatedAsset(url: URL, context: Context, textureLoader: MTKTextureLoader? = nil, instanced: Bool = false, mergeStaticMeshes: Bool = false, mergeCells: Int = 4) -> LoadedAsset {
     loadAssetHierarchy(url: url, context: context, textureLoader: textureLoader, startPoseOnly: false, instanced: instanced, mergeStaticMeshes: mergeStaticMeshes, mergeCells: mergeCells)
 }
@@ -68,10 +69,11 @@ func loadAssetHierarchy(url: URL, context: Context, textureLoader: MTKTextureLoa
     let root = Object(context: context, label: url.deletingPathExtension().lastPathComponent)
     var record = AssetLoadRecord()
     loadAssetChildren(parent: root, children: (0 ..< asset.count).map { asset.object(at: $0) }, context: context,
-                      textureLoader: textureLoader, instanced: instanced, mergesStaticMeshes: merges && !instanced,
+                      textureLoader: textureLoader, instanced: instanced, mergesStaticMeshes: merges,
                       underAnimation: false, record: &record)
     // Candidates are static, so their world transforms are final once the hierarchy is built.
-    mergeStaticMeshes(record.mergeCandidates, cellsAlongLongestSide: mergeCells, context: context, textureLoader: textureLoader, record: record)
+    mergeStaticMeshes(record.mergeCandidates, cellsAlongLongestSide: mergeCells, instanced: instanced, context: context,
+                      textureLoader: textureLoader, record: record)
 
     let assetTimeRange = asset.endTime > asset.startTime ? asset.startTime ... asset.endTime : nil
     // Objects first: animated objects take their start pose before skeletons take theirs.
@@ -134,40 +136,40 @@ func loadMesh(mdlMesh: MDLMesh, context: Context, textureLoader: MTKTextureLoade
 
             for attribute in attributes {
                 let offset = attribute.offset
-                guard let attributeIndex = VertexAttributeIndex(name: attribute.name) else {
+                guard let attributeName = AttributeName(modelIOName: attribute.name) else {
                     print("Vertex attribute not supported: \(attribute.name)")
                     continue
                 }
                 // Loaded by `loadJointInfluences`, in the layout Satin skins with.
-                if attributeIndex == .JointIndices || attributeIndex == .JointWeights { continue }
+                if attributeName == .jointIndices || attributeName == .jointWeights { continue }
                 switch attribute.format {
                     case .float4:
-                        geometry.addAttribute(
+                        try! geometry.addAttribute(
                             Float4InterleavedBufferAttribute(
                                 parent: parent,
                                 offset: offset
-                            ), for: attributeIndex
+                            ), named: attributeName
                         )
                     case .float3:
-                        geometry.addAttribute(
+                        try! geometry.addAttribute(
                             Float3InterleavedBufferAttribute(
                                 parent: parent,
                                 offset: offset
-                            ), for: attributeIndex
+                            ), named: attributeName
                         )
                     case .float2:
-                        geometry.addAttribute(
+                        try! geometry.addAttribute(
                             Float2InterleavedBufferAttribute(
                                 parent: parent,
                                 offset: offset
-                            ), for: attributeIndex
+                            ), named: attributeName
                         )
                     case .float:
-                        geometry.addAttribute(
+                        try! geometry.addAttribute(
                             FloatInterleavedBufferAttribute(
                                 parent: parent,
                                 offset: offset
-                            ), for: attributeIndex
+                            ), named: attributeName
                         )
                     default:
                         print("Format not supported: \(attribute.name), \(attribute.format)")
@@ -176,45 +178,45 @@ func loadMesh(mdlMesh: MDLMesh, context: Context, textureLoader: MTKTextureLoade
         }
         else {
             for attribute in attributes {
-                guard let attributeIndex = VertexAttributeIndex(name: attribute.name) else {
+                guard let attributeName = AttributeName(modelIOName: attribute.name) else {
                     print("Vertex attribute not supported: \(attribute.name)")
                     continue
                 }
                 // Loaded by `loadJointInfluences`, in the layout Satin skins with.
-                if attributeIndex == .JointIndices || attributeIndex == .JointWeights { continue }
+                if attributeName == .jointIndices || attributeName == .jointWeights { continue }
                 switch attribute.format {
                     case .float4:
                         let ptr = bytes.bindMemory(to: simd_float4.self, capacity: count)
                         let data = Array(UnsafeBufferPointer(start: ptr, count: count))
-                        geometry.addAttribute(
-                            Float4BufferAttribute(defaultValue: .one, data: data), for: attributeIndex
+                        try! geometry.addAttribute(
+                            Float4BufferAttribute(defaultValue: .one, data: data), named: attributeName
                         )
                     case .float3:
                         if stride == MemoryLayout<MTLPackedFloat3>.stride {
                             let ptr = bytes.bindMemory(to: MTLPackedFloat3.self, capacity: count)
                             let data = Array(UnsafeBufferPointer(start: ptr, count: count))
-                            geometry.addAttribute(
-                                PackedFloat3BufferAttribute(defaultValue: MTLPackedFloat3Make(0, 0, 0), data: data), for: attributeIndex
+                            try! geometry.addAttribute(
+                                PackedFloat3BufferAttribute(defaultValue: MTLPackedFloat3Make(0, 0, 0), data: data), named: attributeName
                             )
                         }
                         else if stride == MemoryLayout<simd_float3>.stride {
                             let ptr = bytes.bindMemory(to: simd_float3.self, capacity: count)
                             let data = Array(UnsafeBufferPointer(start: ptr, count: count))
-                            geometry.addAttribute(
-                                Float3BufferAttribute(defaultValue: .zero, data: data), for: attributeIndex
+                            try! geometry.addAttribute(
+                                Float3BufferAttribute(defaultValue: .zero, data: data), named: attributeName
                             )
                         }
                     case .float2:
                         let ptr = bytes.bindMemory(to: simd_float2.self, capacity: count)
                         let data = Array(UnsafeBufferPointer(start: ptr, count: count))
-                        geometry.addAttribute(
-                            Float2BufferAttribute(defaultValue: .zero, data: data), for: attributeIndex
+                        try! geometry.addAttribute(
+                            Float2BufferAttribute(defaultValue: .zero, data: data), named: attributeName
                         )
                     case .float:
                         let ptr = bytes.bindMemory(to: Float.self, capacity: count)
                         let data = Array(UnsafeBufferPointer(start: ptr, count: count))
-                        geometry.addAttribute(
-                            FloatBufferAttribute(defaultValue: .zero, data: data), for: attributeIndex
+                        try! geometry.addAttribute(
+                            FloatBufferAttribute(defaultValue: .zero, data: data), named: attributeName
                         )
                     default:
                         print("Format not supported: \(attribute.name), \(attribute.format)")
@@ -419,7 +421,10 @@ struct MergeCandidate {
 /// cells along the longest side and as many cells of that size along the others. A candidate falls
 /// in the cell holding its bounds' centre: merged meshes stay mostly local, which helps culling, but
 /// a mesh can extend past its cell, so this is a locality heuristic, not a bound.
-func mergeStaticMeshes(_ candidates: [MergeCandidate], cellsAlongLongestSide: Int, context: Context, textureLoader: MTKTextureLoader?, record: AssetLoadRecord) {
+///
+/// `instanced` loads each group as an `InstancedMesh` of one instance, as unmerged meshes load.
+func mergeStaticMeshes(_ candidates: [MergeCandidate], cellsAlongLongestSide: Int, instanced: Bool, context: Context,
+                       textureLoader: MTKTextureLoader?, record: AssetLoadRecord) {
     let cells = mergeCells(of: candidates, cellsAlongLongestSide: cellsAlongLongestSide)
     var groups: [(members: [MergeCandidate], vertexCount: Int, cell: SIMD3<Int32>)] = []
     for (candidateIndex, candidate) in candidates.enumerated() {
@@ -437,7 +442,7 @@ func mergeStaticMeshes(_ candidates: [MergeCandidate], cellsAlongLongestSide: In
     for group in groups {
         let members = group.members
         let mdlMesh = members.count == 1 ? members[0].mdlMesh : mergedMesh(members)
-        let mesh = loadMesh(mdlMesh: mdlMesh, context: context, textureLoader: textureLoader, instanced: false,
+        let mesh = loadMesh(mdlMesh: mdlMesh, context: context, textureLoader: textureLoader, instanced: instanced,
                             materials: record.materials, generatesNormals: false)
         replace(members[0].placeholder, with: mesh)
         for member in members.dropFirst() {

@@ -203,7 +203,7 @@ final class Model: Object {
                 mesh.label = "Suzanne Mesh"
                 mesh.scale = .init(repeating: 0.25)
 
-                let meshBounds = mesh.localBounds
+                let meshBounds = mesh.localBounds ?? Bounds(min: .zero, max: .zero)
                 mesh.position.y += meshBounds.size.y * 0.5 + 0.05
                 add(mesh)
             }

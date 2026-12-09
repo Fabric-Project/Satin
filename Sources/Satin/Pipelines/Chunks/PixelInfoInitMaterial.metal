@@ -133,7 +133,7 @@ pixel.material.sheenTint = uniforms.sheenTint;
 #endif
 #endif
 
-#if defined(AMBIENT_OCCLUSION_MAP) && defined(HAS_TEXCOORD)
+#if defined(OCCLUSION_MAP) && defined(HAS_TEXCOORD)
 const float2 occlusionTexcoord =
     applyTextureTransform(in.texcoord, uniforms.occlusionTexcoordTransform);
 pixel.material.occlusion = occlusionMap.sample(occlusionSampler, occlusionTexcoord).r;

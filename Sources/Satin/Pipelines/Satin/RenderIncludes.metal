@@ -16,6 +16,8 @@
 #include "VertexUniforms.metal"
 #include "InstanceMatrixUniforms.metal"
 #include "Skinning.metal"
+#include "PointSprite.metal"
+#include "ShadowAlpha.metal"
 
 // inject shadow shader
 // inject vertex shader

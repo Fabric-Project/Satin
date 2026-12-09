@@ -54,7 +54,8 @@ public final class ShaderLibrarySourceCache: Sendable {
 
         injectVertex(
             source: &source,
-            vertexDescriptor: configuration.vertexDescriptor
+            vertexDescriptor: configuration.vertexDescriptor,
+            attributeBindings: configuration.attributeBindings
         )
 
         source += shaderSource

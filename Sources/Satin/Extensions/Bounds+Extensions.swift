@@ -17,6 +17,14 @@ public extension Bounds {
         self.init(min: .init(repeating: .infinity), max: .init(repeating: -.infinity))
     }
 
+    /// The box around `positions`: empty (`init()`) when there are none, a known box of nothing.
+    init(containing positions: some Sequence<simd_float3>) {
+        self.init()
+        for position in positions {
+            self = expandBounds(self, position)
+        }
+    }
+
     var size: simd_float3 {
         max - min
     }

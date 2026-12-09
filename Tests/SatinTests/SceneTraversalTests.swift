@@ -23,6 +23,8 @@ final class SceneTraversalTests: XCTestCase {
         var layers: [Int: [String]] = [:]
         var sortedLayers: [Int: [String]] = [:]
         var lights: [String] = []
+        /// The lights collected hidden: they keep their slots, dark (`Light.keptHidden`).
+        var hiddenLights: [String] = []
         var lightReceivers: [String] = []
         var shadowCasters: [String] = []
         var shadowReceivers: [String] = []
@@ -49,6 +51,20 @@ final class SceneTraversalTests: XCTestCase {
             for child in object.children {
                 referenceUpdateAndCollect(child, visible: object.visible && visible, into: &outcome, renderables: &renderables)
             }
+        } else {
+            referenceKeepHiddenLights(object, into: &outcome)
+        }
+    }
+
+    /// A hidden object's lights, itself included, in preorder: each keeps its slot, so light counts
+    /// follow the lights in the scene, not which are seen.
+    private func referenceKeepHiddenLights(_ object: Object, into outcome: inout Outcome) {
+        if object is Light {
+            outcome.lights.append(object.label)
+            outcome.hiddenLights.append(object.label)
+        }
+        for child in object.children {
+            referenceKeepHiddenLights(child, into: &outcome)
         }
     }
 
@@ -98,6 +114,7 @@ final class SceneTraversalTests: XCTestCase {
             outcome.sortedLayers[layer] = collection.renderables(renderLayer: layer, sorted: true).map(\.label)
         }
         outcome.lights = collection.lights.map(\.label)
+        outcome.hiddenLights = collection.lights.filter(\.keptHidden).map(\.label)
         outcome.lightReceivers = collection.lightReceivers.map(\.label)
         outcome.shadowCasters = collection.shadowCasters.map(\.label)
         outcome.shadowReceivers = collection.shadowReceivers.map(\.label)
@@ -164,6 +181,32 @@ final class SceneTraversalTests: XCTestCase {
             root.add(self.mesh("child", log))
             return root
         }
+    }
+
+    func testHiddenLightsKeepTheirSlotsInOrder() {
+        assertMatchesReference { context, log in
+            let root = self.object("root", log)
+            root.add(self.light("first", log))
+            let hiddenGroup = self.object("hidden group", log, visible: false)
+            hiddenGroup.add(self.light("under hidden", log))
+            root.add(hiddenGroup)
+            let hiddenLight = self.light("hidden", log)
+            hiddenLight.visible = false
+            root.add(hiddenLight)
+            root.add(self.light("last", log))
+            return root
+        }
+        let outcome = traversalOutcome { context, log in
+            let root = self.object("root", log)
+            let hiddenLight = self.light("hidden", log)
+            hiddenLight.visible = false
+            root.add(hiddenLight)
+            root.add(self.light("seen", log))
+            return root
+        }
+        XCTAssertEqual(outcome.lights, ["hidden", "seen"], "a hidden light keeps its place")
+        XCTAssertEqual(outcome.hiddenLights, ["hidden"])
+        XCTAssertFalse(outcome.objects.contains("hidden"), "but isn't collected as seen")
     }
 
     func testAHiddenRootMatches() {

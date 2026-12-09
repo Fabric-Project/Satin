@@ -64,6 +64,10 @@ public final class ParametricGeometry: Geometry {
         super.update()
     }
 
+    override public func prepareVertexData() {
+        updateGeometry()
+    }
+
     func setupGeometry() {
         generateGeometry()
 
@@ -90,32 +94,32 @@ public final class ParametricGeometry: Geometry {
 
         var offset = 0
 
-        addAttribute(
+        try! addAttribute(
             Float3InterleavedBufferAttribute(
                 parent: interleavedBuffer,
                 offset: offset
             ),
-            for: .Position
+            named: .position
         )
 
         offset += MemoryLayout<Float>.size * 4
 
-        addAttribute(
+        try! addAttribute(
             Float3InterleavedBufferAttribute(
                 parent: interleavedBuffer,
                 offset: offset
             ),
-            for: .Normal
+            named: .normal
         )
 
         offset += MemoryLayout<Float>.size * 4
 
-        addAttribute(
+        try! addAttribute(
             Float2InterleavedBufferAttribute(
                 parent: interleavedBuffer,
                 offset: offset
             ),
-            for: .Texcoord
+            named: .texcoord
         )
 
         _updateGeometry = false

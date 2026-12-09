@@ -9,6 +9,9 @@ typedef struct {
     float3 worldNormal;
     float3 worldPosition;
     float3 cameraPosition;
+#if defined(HAS_COLOR)
+    float4 color;
+#endif
 
 #ifdef OUTPUT_VELOCITY
     float4 currentClipPos;
@@ -109,10 +112,13 @@ vertex BasicDiffuseVertexData basicDiffuseVertex(
 
     BasicDiffuseVertexData out;
     out.position = vertexUniforms[amp_id].viewProjectionMatrix * worldPosition;
-    out.pointSize = uniforms.pointSize;
+    out.pointSize = SATIN_POINT_SIZE(in, uniforms.pointSize);
     out.worldNormal = worldNormal;
     out.worldPosition = worldPosition.xyz;
     out.cameraPosition = vertexUniforms[amp_id].worldCameraPosition.xyz;
+#if defined(HAS_COLOR)
+    out.color = in.color;
+#endif
 
 #ifdef OUTPUT_VELOCITY
     out.currentClipPos = out.position;
@@ -120,6 +126,22 @@ vertex BasicDiffuseVertexData basicDiffuseVertex(
 #endif
 
     return out;
+}
+
+inline float4 basicDiffuseColorOf(BasicDiffuseVertexData in, constant BasicDiffuseUniforms &uniforms) {
+#if defined(HAS_COLOR)
+    return uniforms.color * in.color;
+#else
+    return uniforms.color;
+#endif
+}
+
+fragment void basicDiffuseShadowFragment(
+    BasicDiffuseVertexData in [[stage_in]],
+    constant BasicDiffuseUniforms &uniforms [[buffer(FragmentBufferMaterialUniforms)]]
+    SATIN_POINT_SPRITE_FRAGMENT_DATA
+    SATIN_SHADOW_ALPHA_FRAGMENT_DATA) {
+    SATIN_SHADOW_ALPHA(SATIN_POINT_SPRITE(basicDiffuseColorOf(in, uniforms)).a, in.position);
 }
 
 fragment FragmentOutput basicDiffuseFragment(
@@ -136,14 +158,18 @@ fragment FragmentOutput basicDiffuseFragment(
     array<depth2d<float>, DIRECT_SHADOW_TEXTURE_COUNT> directShadowTextures [[texture(FragmentTextureDirectShadow0)]],
 #endif
     constant BasicDiffuseUniforms &uniforms [[buffer(FragmentBufferMaterialUniforms)]]
+    SATIN_POINT_SPRITE_FRAGMENT_DATA
+    SATIN_SHADOW_ALPHA_FRAGMENT_DATA
     SATIN_ALPHA_OIT_FRAGMENT_DATA) {
-    float4 outColor = float4(0.0, 0.0, 0.0, uniforms.color.a);
+    const float4 color = SATIN_POINT_SPRITE(basicDiffuseColorOf(in, uniforms));
+    SATIN_ALPHA_CUTOFF(color.a);
+    float4 outColor = float4(0.0, 0.0, 0.0, color.a);
 
     const float3 N = normalize(in.worldNormal);
 
 #if defined(DEFERRED_GEOMETRY)
 #else
-    float3 litRgb = uniforms.color.rgb * max(uniforms.ambient, 0.0);
+    float3 litRgb = color.rgb * max(uniforms.ambient, 0.0);
 
 #if defined(LIGHTING) && defined(MAX_LIGHTS)
     const float hardnessExponent = mix(0.75, max(uniforms.diffusePower, 1.0), saturate(uniforms.hardness));
@@ -179,10 +205,10 @@ fragment FragmentOutput basicDiffuseFragment(
 #endif
 
         const float diffuseFactor = pow(saturate(dot(N, lightDirection)), hardnessExponent);
-        litRgb += uniforms.color.rgb * lightRadiance * diffuseFactor;
+        litRgb += color.rgb * lightRadiance * diffuseFactor;
     }
 #else
-    litRgb = uniforms.color.rgb * max(
+    litRgb = color.rgb * max(
         max(uniforms.ambient, 0.0),
         getBasicDiffuseFallbackFactor(
             in.worldPosition,
@@ -198,8 +224,8 @@ fragment FragmentOutput basicDiffuseFragment(
 #endif
 
     SurfaceOutput surface;
-    surface.albedo    = half3(uniforms.color.rgb);
-    surface.alpha     = half(uniforms.color.a);
+    surface.albedo    = half3(color.rgb);
+    surface.alpha     = half(color.a);
     surface.normal    = half3(N);
     surface.roughness = 1.0h;
     surface.metalness = 0.0h;

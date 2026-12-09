@@ -40,3 +40,23 @@ struct InternedVertexLayout {
         return layoutID
     }
 }
+
+/// Gives every distinct table of custom attribute bindings a small integer, 0 for a table with
+/// none, so a pipeline lookup compares integers. Standard attributes are left out: their slots never
+/// change, and the vertex layout already tells them apart. Tables are interned by value for the life
+/// of the process and compared in turn, as layouts are; a lookup runs only when a geometry's
+/// bindings change, never per draw.
+enum AttributeNamesRegistry {
+    private static let lock = UnfairLock()
+    private nonisolated(unsafe) static var tables: [ContiguousArray<AttributeBinding>] = []
+
+    static func namesID(for bindings: ContiguousArray<AttributeBinding>) -> Int {
+        guard bindings.contains(where: { $0.key.standardIndex == nil }) else { return 0 }
+        let custom = ContiguousArray(bindings.lazy.filter { $0.key.standardIndex == nil })
+        return lock.sync {
+            if let position = tables.firstIndex(of: custom) { return position + 1 }
+            tables.append(custom)
+            return tables.count
+        }
+    }
+}

@@ -355,8 +355,11 @@ open class Object: Codable {
         }
     }
 
-    var _bounds = createBounds()
-    public var bounds: Bounds {
+    var _bounds: Bounds? = createBounds()
+    /// What this object itself draws, in its own space, without its children: nil when it can't be
+    /// known, such as points a GPU pass wrote with no box given, and `createBounds()` (empty) when it
+    /// draws nothing.
+    public var bounds: Bounds? {
         if _updateBounds {
             _bounds = computeBounds()
             _updateBounds = false
@@ -381,13 +384,16 @@ open class Object: Codable {
     var _updateLocalBounds = true {
         didSet {
             if _updateLocalBounds {
+                ownBoundsGeneration &+= 1
                 updateWorldBounds = true
             }
         }
     }
 
-    var _localBounds = createBounds()
-    public var localBounds: Bounds {
+    var _localBounds: Bounds? = createBounds()
+    /// This object's own box in its parent's space (an instanced mesh's, its instances' in its own
+    /// space); nil when its own box is unknown.
+    public var localBounds: Bounds? {
         if _updateLocalBounds {
             _localBounds = computeLocalBounds()
             _updateLocalBounds = false
@@ -415,8 +421,12 @@ open class Object: Codable {
     /// revision, a descendant's change by `updateWorldBounds`.
     private var worldBoundsRevision: UInt64 = 0
 
-    var _worldBounds = createBounds()
-    public var worldBounds: Bounds {
+    var _worldBounds: Bounds? = createBounds()
+    /// The box around this object and every descendant in world space, from the boxes that are
+    /// known: an unknown one is left out rather than making the whole unknown. Nil only when no box
+    /// in the subtree is known. For fitting a view and pruning raycasts; culling reads
+    /// `ownWorldBounds`, so a box that leaves out an unknown child never hides it.
+    public var worldBounds: Bounds? {
         let revision = worldRevision
         if _updateWorldBounds || revision != worldBoundsRevision {
             _worldBounds = computeWorldBounds()
@@ -424,6 +434,27 @@ open class Object: Codable {
             worldBoundsRevision = revision
         }
         return _worldBounds
+    }
+
+    // MARK: - Own World Bounds
+
+    /// Counts changes to this object's own box: every mark of its local bounds, which a change of
+    /// its own bounds also makes.
+    private var ownBoundsGeneration: UInt64 = 0
+    private var ownWorldBoundsKey: (revision: UInt64, generation: UInt64)?
+    private var _ownWorldBounds: Bounds?
+    /// What this object itself draws, in world space, without its children: nil when unknown. What
+    /// culling judges, so a renderable with no known box is never culled.
+    public var ownWorldBounds: Bounds? {
+        // A change of the own box was counted when it was marked (`ownBoundsGeneration`).
+        let own = bounds
+        let key = (revision: worldRevision, generation: ownBoundsGeneration)
+        if let cached = ownWorldBoundsKey, cached.revision == key.revision, cached.generation == key.generation {
+            return _ownWorldBounds
+        }
+        _ownWorldBounds = computeOwnWorldBounds(own)
+        ownWorldBoundsKey = key
+        return _ownWorldBounds
     }
 
     // MARK: - Directions
@@ -677,18 +708,31 @@ open class Object: Codable {
 
     // MARK: - Compute Bounds
 
-    open func computeBounds() -> Bounds {
+    /// This object's own box; an object that draws nothing has an empty one, which leaves its
+    /// parent's box as it is.
+    open func computeBounds() -> Bounds? {
         createBounds()
     }
 
-    open func computeLocalBounds() -> Bounds {
-        transformBounds(bounds, localMatrix)
+    open func computeLocalBounds() -> Bounds? {
+        bounds.map { transformBounds($0, localMatrix) }
     }
 
-    /// Overrides must merge every child's `worldBounds`: reading them is what clears marked
+    /// `own`, this object's own box, in world space.
+    open func computeOwnWorldBounds(_ own: Bounds?) -> Bounds? {
+        own.map { transformBounds($0, worldMatrix) }
+    }
+
+    /// The own box in the world merged with every child's known box. Overrides must read every
+    /// child's `worldBounds`, even one that adds nothing: reading them is what clears marked
     /// descendants along with this object, which `updateWorldBounds` relies on.
-    open func computeWorldBounds() -> Bounds {
-        children.reduce(transformBounds(bounds, worldMatrix)) { mergeBounds($0, $1.worldBounds) }
+    open func computeWorldBounds() -> Bounds? {
+        var result = ownWorldBounds
+        for child in children {
+            guard let childBounds = child.worldBounds else { continue }
+            result = result.map { mergeBounds($0, childBounds) } ?? childBounds
+        }
+        return result
     }
 
     open func update() {
@@ -903,7 +947,10 @@ open class Object: Codable {
 
     // MARK: - Intersections
 
+    /// Whether `ray` meets the box around this object and its descendants; false when no box in
+    /// the subtree is known, as nothing in it can be found on the CPU.
     open func intersects(ray: Ray) -> Bool {
+        guard let worldBounds else { return false }
         return rayBoundsIntersect(ray, worldBounds)
     }
 

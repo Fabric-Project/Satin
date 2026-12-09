@@ -33,6 +33,10 @@ open class SatinGeometry: Geometry {
         super.update()
     }
 
+    override open func prepareVertexData() {
+        updateGeometryData()
+    }
+
     open func updateGeometryData() {
         if _updateData {
             updateData()
@@ -70,10 +74,10 @@ open class SatinGeometry: Geometry {
         }
 
         var offset = 0
-        addAttribute(Float3InterleavedBufferAttribute(parent: interleavedBuffer, offset: offset), for: .Position)
+        try! addAttribute(Float3InterleavedBufferAttribute(parent: interleavedBuffer, offset: offset), named: .position)
         offset += MemoryLayout<Float>.size * 4
-        addAttribute(Float3InterleavedBufferAttribute(parent: interleavedBuffer, offset: offset), for: .Normal)
+        try! addAttribute(Float3InterleavedBufferAttribute(parent: interleavedBuffer, offset: offset), named: .normal)
         offset += MemoryLayout<Float>.size * 4
-        addAttribute(Float2InterleavedBufferAttribute(parent: interleavedBuffer, offset: offset), for: .Texcoord)
+        try! addAttribute(Float2InterleavedBufferAttribute(parent: interleavedBuffer, offset: offset), named: .texcoord)
     }
 }

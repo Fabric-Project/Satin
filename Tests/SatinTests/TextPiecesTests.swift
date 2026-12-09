@@ -9,8 +9,8 @@ final class TextPiecesTests: XCTestCase {
     func testTextHasNoPiecesByDefault() throws {
         let geometry = makeText(try makeContext(), "Hi you")
         XCTAssertNil(geometry.pieces)
-        XCTAssertFalse(geometry.hasAttribute(.JointIndices))
-        XCTAssertFalse(geometry.hasAttribute(.JointWeights))
+        XCTAssertFalse(geometry.hasAttribute(named: .jointIndices))
+        XCTAssertFalse(geometry.hasAttribute(named: .jointWeights))
     }
 
     func testEachDrawnCharacterIsAPiece() throws {
@@ -64,7 +64,7 @@ final class TextPiecesTests: XCTestCase {
 
         geometry.pieceGeneration = .none
         XCTAssertNil(geometry.pieces)
-        XCTAssertFalse(geometry.hasAttribute(.JointIndices))
+        XCTAssertFalse(geometry.hasAttribute(named: .jointIndices))
 
         // Every glyph is recorded whatever the unit, so leaving none regroups in place too.
         geometry.pieceGeneration = .sentence
@@ -90,7 +90,7 @@ final class TextPiecesTests: XCTestCase {
         // Helvetica's "I" is a rectangle: its area and centroid are its bounds'.
         let geometry = makeText(try makeContext(), "I", .character)
         let piece = try XCTUnwrap(geometry.pieces?[0])
-        let bounds = geometry.bounds
+        let bounds = try XCTUnwrap(geometry.bounds)
         XCTAssertEqual(piece.size, bounds.size.x * bounds.size.y, accuracy: 1e-4)
         XCTAssertEqual(piece.center.x, bounds.center.x, accuracy: 1e-4)
         XCTAssertEqual(piece.center.y, bounds.center.y, accuracy: 1e-4)
@@ -102,7 +102,7 @@ final class TextPiecesTests: XCTestCase {
         let geometry = ExtrudedTextGeometry(context: context, text: "I", fontSize: 1, distance: 2, pieceGeneration: .character)
         geometry.update()
         let pieces = try XCTUnwrap(geometry.pieces)
-        let bounds = geometry.bounds
+        let bounds = try XCTUnwrap(geometry.bounds)
         XCTAssertEqual(pieces.sizeMeasure, .volume)
         XCTAssertEqual(pieces.sizes[0], bounds.size.x * bounds.size.y * 2, accuracy: 1e-4, "Face area times depth, front cap only")
         XCTAssertEqual(pieces.centers[0].z, 0, accuracy: 1e-5)
@@ -117,8 +117,8 @@ final class TextPiecesTests: XCTestCase {
         palette.reset(matrices: [matrix_identity_float4x4, translation(0, 10, 0)])
         let posed = PosedGeometry(source: geometry, jointPalette: palette)
 
-        XCTAssertEqual(posed.bounds.max.y, geometry.bounds.max.y + 10, accuracy: 1e-4, "B rises")
-        XCTAssertEqual(posed.bounds.min.y, geometry.bounds.min.y, accuracy: 1e-4, "A stays")
+        XCTAssertEqual(try XCTUnwrap(posed.bounds).max.y, try XCTUnwrap(geometry.bounds).max.y + 10, accuracy: 1e-4, "B rises")
+        XCTAssertEqual(try XCTUnwrap(posed.bounds).min.y, try XCTUnwrap(geometry.bounds).min.y, accuracy: 1e-4, "A stays")
     }
 
     func testPiecesWithoutAPaletteDrawExactlyAsBefore() throws {
@@ -144,8 +144,8 @@ final class TextPiecesTests: XCTestCase {
     /// Every vertex carries the index of the one piece whose range holds it, at full weight.
     private func assertJointsMatchPieces(_ geometry: TesselatedTextGeometry, file: StaticString = #filePath, line: UInt = #line) throws {
         let pieces = try XCTUnwrap(geometry.pieces, file: file, line: line)
-        let jointIndices = try XCTUnwrap(geometry.getAttribute(.JointIndices) as? UShort4BufferAttribute, file: file, line: line)
-        let jointWeights = try XCTUnwrap(geometry.getAttribute(.JointWeights) as? Float4BufferAttribute, file: file, line: line)
+        let jointIndices = try XCTUnwrap(geometry.getAttribute(named: .jointIndices) as? UShort4BufferAttribute, file: file, line: line)
+        let jointWeights = try XCTUnwrap(geometry.getAttribute(named: .jointWeights) as? Float4BufferAttribute, file: file, line: line)
         XCTAssertEqual(jointIndices.count, geometry.vertexCount, file: file, line: line)
         XCTAssertEqual(pieces.vertexRanges.first?.lowerBound, 0, file: file, line: line)
         XCTAssertEqual(pieces.vertexRanges.last?.upperBound, geometry.vertexCount, "Every vertex is in a piece", file: file, line: line)

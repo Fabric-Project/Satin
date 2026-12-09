@@ -32,7 +32,7 @@ final class ContactShadowRenderer: BaseRenderer {
 
     lazy var spheres: Object = {
         lazy var geometry = RoundedBoxGeometry(context: defaultContext, size: 1, radius: 0.25, resolution: 3)
-        let geometrySize = geometry.bounds.size
+        let geometrySize = geometry.bounds?.size ?? .zero
 
         lazy var material = MatCapMaterial(context: defaultContext, texture: matcapTexture)
         lazy var sphere0 = Mesh(context: defaultContext, geometry: geometry, material: material)

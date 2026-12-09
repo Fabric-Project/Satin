@@ -30,14 +30,30 @@ public struct DrawLayout {
     public let instancing: Bool
     public let castShadow: Bool
     public let receiveShadow: Bool
+    /// The mesh draws points, so a material's point sprite applies (`SATIN_POINT_PRIMITIVE`).
+    public let points: Bool
+    /// The geometry's attribute names and their slots (`Geometry.attributeBindings`): what a
+    /// pipeline's `Vertex` struct and `HAS_` macros are named after.
+    public let attributeBindings: ContiguousArray<AttributeBinding>
+    /// `attributeBindings`' custom names as one integer, 0 for none; pipeline lookups key by it.
+    public let attributeNamesID: Int
+    /// Where each attribute is: its buffer, offset, stride and format (`Geometry.attributeLocations`),
+    /// for a material whose shader reads attributes from their buffers itself.
+    public let attributeLocations: ContiguousArray<AttributeLocation>
 
-    public init(vertexDescriptor: MTLVertexDescriptor, vertexLayoutID: Int, skinning: Bool, instancing: Bool, castShadow: Bool, receiveShadow: Bool) {
+    public init(vertexDescriptor: MTLVertexDescriptor, vertexLayoutID: Int, skinning: Bool, instancing: Bool, castShadow: Bool, receiveShadow: Bool,
+                points: Bool, attributeBindings: ContiguousArray<AttributeBinding>, attributeNamesID: Int,
+                attributeLocations: ContiguousArray<AttributeLocation>) {
         self.vertexDescriptor = vertexDescriptor
         self.vertexLayoutID = vertexLayoutID
+        self.attributeBindings = attributeBindings
+        self.attributeNamesID = attributeNamesID
+        self.attributeLocations = attributeLocations
         self.skinning = skinning
         self.instancing = instancing
         self.castShadow = castShadow
         self.receiveShadow = receiveShadow
+        self.points = points
     }
 }
 
@@ -65,13 +81,17 @@ open class Mesh: Renderable {
            cachedDrawLayout.vertexDescriptor === vertexDescriptor,
            cachedDrawLayoutJointPalette === jointPalette,
            cachedDrawLayout.castShadow == castShadow,
-           cachedDrawLayout.receiveShadow == receiveShadow
+           cachedDrawLayout.receiveShadow == receiveShadow,
+           cachedDrawLayout.points == (geometry.primitiveType == .point),
+           cachedDrawLayout.attributeNamesID == geometry.attributeNamesID
         {
             return cachedDrawLayout
         }
 
         let drawLayout = DrawLayout(vertexDescriptor: vertexDescriptor, vertexLayoutID: geometry.vertexLayoutID, skinning: geometry.isSkinned, instancing: isInstanced,
-                                    castShadow: castShadow, receiveShadow: receiveShadow)
+                                    castShadow: castShadow, receiveShadow: receiveShadow, points: geometry.primitiveType == .point,
+                                    attributeBindings: geometry.attributeBindings, attributeNamesID: geometry.attributeNamesID,
+                                    attributeLocations: geometry.attributeLocations)
         cachedDrawLayout = drawLayout
         cachedDrawLayoutGeometry = geometry
         cachedDrawLayoutJointPalette = jointPalette
@@ -179,9 +199,9 @@ open class Mesh: Renderable {
     /// their default, so the pipeline they compile first is the one this mesh draws with.
     /// Correctness never depends on it: every draw states its own `DrawLayout`.
     private func configureMaterials(for geometry: Geometry) {
-        material?.vertexDescriptor = geometry.vertexDescriptor
+        material?.setVertexLayout(of: geometry)
         for submesh in submeshes {
-            submesh.material?.vertexDescriptor = geometry.vertexDescriptor
+            submesh.material?.setVertexLayout(of: geometry)
         }
     }
 
@@ -193,7 +213,7 @@ open class Mesh: Renderable {
 
     open func setupMaterial() {
         guard let material else { return }
-        material.vertexDescriptor = geometry.vertexDescriptor
+        material.setVertexLayout(of: geometry)
         material.tessellationDescriptor = geometry.tessellationDescriptor
         material.setup()
 
@@ -278,7 +298,7 @@ open class Mesh: Renderable {
     /// Records this mesh's draws with `instanceCount` instances: for each submesh drawn in this
     /// pass, or for itself, its material, vertex uniforms, then its geometry's `draw(in:)` (over the
     /// submesh's indices for a submesh). Nothing to draw records nothing.
-    func drawMesh(in context: RenderableDrawContext, instanceCount: Int) throws {
+    func drawMesh(in context: RenderableDrawContext, instanceCount: Int, indirectArguments: ContiguousArray<(buffer: MTLBuffer, offset: Int)> = []) throws {
         // Read once for the whole draw: a class property read is a checked access each time.
         let geometry = self.geometry
         guard instanceCount > 0, geometry.hasVertexBuffers else { return }
@@ -286,18 +306,18 @@ open class Mesh: Renderable {
         // The material may be shared with meshes of another layout: pick the pipeline for ours.
         let layout = drawLayout
         if !submeshes.isEmpty {
-            for submesh in submeshes where submesh.visible {
+            for (index, submesh) in submeshes.enumerated() where submesh.visible {
                 guard let submeshMaterial = submesh.material,
                       materialMatchesCurrentPass(submeshMaterial, in: context)
                 else { continue }
                 try submeshMaterial.draw(in: context.materialContext(layout: layout))
                 try recordVertexUniforms(in: context, for: submeshMaterial)
-                try geometry.draw(in: context.geometryContext(instanceCount: instanceCount, indexBufferOffset: submesh.indexBufferOffset, elements: submesh.geometry))
+                try geometry.draw(in: context.geometryContext(instanceCount: instanceCount, indexBufferOffset: submesh.indexBufferOffset, elements: submesh.geometry, indirectArguments: indirectArguments.isEmpty ? nil : indirectArguments[index]))
             }
         } else if let material, materialMatchesCurrentPass(material, in: context) {
             try material.draw(in: context.materialContext(layout: layout))
             try recordVertexUniforms(in: context, for: material)
-            try geometry.draw(in: context.geometryContext(instanceCount: instanceCount))
+            try geometry.draw(in: context.geometryContext(instanceCount: instanceCount, indirectArguments: indirectArguments.first))
         }
     }
 
@@ -328,20 +348,8 @@ open class Mesh: Renderable {
 
     // MARK: - Comoute Bounds
 
-    override open func computeBounds() -> Bounds {
+    override open func computeBounds() -> Bounds? {
         geometry.bounds
-    }
-
-    override open func computeLocalBounds() -> Bounds {
-        transformBounds(bounds, localMatrix)
-    }
-
-    override open func computeWorldBounds() -> Bounds {
-        var result = transformBounds(bounds, worldMatrix)
-        for child in children {
-            result = mergeBounds(result, child.worldBounds)
-        }
-        return result
     }
 
     // MARK: - Intersect

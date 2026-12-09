@@ -88,6 +88,32 @@ final class CullingTests: XCTestCase {
         XCTAssertGreaterThan(try recordedPacketCount(mesh), 0)
     }
 
+    /// A mesh drawing `points` as points, at `position`.
+    private func makePointsMesh(_ points: Points, at position: simd_float3) -> Mesh {
+        let geometry = Geometry(context: context, points: points, primitiveType: .point)
+        let mesh = Mesh(context: context, geometry: geometry, material: BasicColorMaterial(context: context))
+        mesh.position = position
+        mesh.update()
+        return mesh
+    }
+
+    func testAMeshOfPointsTheCPUKnowsIsCulledOnceItIsOffScreen() throws {
+        let points = try Points(positions: [[-0.5, -0.5, 0], [0.5, 0.5, 0]], allocator: context.gpuAllocator)
+        XCTAssertNotNil(points.bounds)
+        XCTAssertGreaterThan(try recordedPacketCount(makePointsMesh(points, at: .zero)), 0)
+        XCTAssertEqual(try recordedPacketCount(makePointsMesh(points, at: [100, 0, 0])), 0)
+    }
+
+    func testAMeshOfPointsAGPUPassWroteIsNeverCulled() throws {
+        let buffer = try XCTUnwrap(context.device.makeBuffer(length: 2 * 16, options: .storageModePrivate))
+        let position = PublishedAttribute(adopting: buffer,
+                                          layout: AttributeLayout(scalar: .float32, components: 3, byteOffset: 0, byteStride: 16),
+                                          count: 2)
+        let mesh = makePointsMesh(Points(position: position, bounds: nil), at: [100, 0, 0])
+        XCTAssertNil(mesh.cullingBounds)
+        XCTAssertGreaterThan(try recordedPacketCount(mesh), 0, "Where its points are is unknown, so it is drawn")
+    }
+
     // MARK: - Point Shadows
 
     /// Draws `scene` once, seen from [0, 0, 5].

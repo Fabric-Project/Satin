@@ -45,9 +45,26 @@ open class Material: Codable {
 
     public lazy var label: String = prefix
 
+    /// The default vertex layout. Set it from a geometry with `setVertexLayout(of:)`, so the
+    /// attributes' names come with it: a layout without them would compile a `Vertex` struct missing
+    /// every custom attribute.
     public var vertexDescriptor: MTLVertexDescriptor {
-        get { renderingConfiguration.vertexDescriptor }
-        set { renderingConfiguration.vertexDescriptor = newValue }
+        renderingConfiguration.vertexDescriptor
+    }
+
+    /// Gives the default layout `geometry`'s descriptor and attribute names, so the pipeline compiled
+    /// first is the one its meshes draw with, custom names included.
+    public func setVertexLayout(of geometry: Geometry) {
+        setVertexLayout(geometry.vertexDescriptor, attributeBindings: geometry.attributeBindings, attributeNamesID: geometry.attributeNamesID)
+    }
+
+    /// One change, so the shader is reconfigured once.
+    private func setVertexLayout(_ descriptor: MTLVertexDescriptor, attributeBindings: ContiguousArray<AttributeBinding>, attributeNamesID: Int) {
+        var configuration = renderingConfiguration
+        configuration.vertexDescriptor = descriptor
+        configuration.attributeBindings = attributeBindings
+        configuration.attributeNamesID = attributeNamesID
+        renderingConfiguration = configuration
     }
 
     public var tessellationDescriptor: TessellationDescriptor? {
@@ -168,6 +185,33 @@ open class Material: Codable {
     public var lighting: Bool {
         get { renderingConfiguration.lighting }
         set { renderingConfiguration.lighting = newValue }
+    }
+
+    /// How each point this material draws is shaped; meshes of other primitives are unaffected.
+    /// Changing it compiles the shader again; a shader that doesn't take the point sprite chunk
+    /// draws square points whatever it is.
+    public var pointSprite: PointSprite {
+        get { renderingConfiguration.pointSprite }
+        set { renderingConfiguration.pointSprite = newValue }
+    }
+
+    /// How much of a `.disc` point's radius fades out at its edge, from 0 (antialiased only) to 1.
+    public var pointSpriteSoftness: Float = 0.1
+
+    /// What a `.texture` point samples, across the point from its top left.
+    public var pointSpriteTexture: MTLTexture? {
+        get { texture(at: .PointSprite) }
+        set { set(newValue, index: FragmentTextureIndex.PointSprite) }
+    }
+
+    /// Maps a point's coordinate to the point sprite texture's, as an image's texture transform does.
+    public var pointSpriteTextureTransform: simd_float4x4 = matrix_identity_float4x4
+
+    /// How the material's alpha, point sprite included, shapes the shadow it casts. `.cutoff`
+    /// discards below its value when drawing too. Changing the case compiles the shader again;
+    /// changing a cutoff's value doesn't.
+    public var shadowAlpha: ShadowAlpha = .opaque {
+        didSet { renderingConfiguration.shadowAlphaMode = shadowAlpha.mode }
     }
 
     public var directShadowCount: Int {
@@ -472,6 +516,13 @@ open class Material: Codable {
         recordDepthState(in: context, shadow: shadow)
         try recordBuffers(in: context, shader: shader, conservative: shadow || usage == nil)
         recordTextures(in: context, shader: shader, conservative: shadow || usage == nil)
+        // A shadow that isn't opaque is drawn by the shadow fragment, which shapes it as the point.
+        if !shadow || shadowAlpha != .opaque, context.layout?.points == true, pointSprite != .square {
+            try recordPointSprite(in: context)
+        }
+        if case .cutoff(let cutoff) = shadowAlpha {
+            try recordShadowAlpha(cutoff: cutoff, in: context)
+        }
         if let pipeline {
             context.setPipeline(pipeline, usage: usage)
             if defersLighting {
@@ -480,6 +531,29 @@ open class Material: Codable {
                                                                                  layout: context.layout))
             }
         }
+    }
+
+    /// The point sprite's uniforms, in the draw's arena, for a draw of points: written per draw, so
+    /// a change never reaches work already recorded. Its texture is an ordinary fragment texture slot.
+    private func recordPointSprite(in context: MaterialDrawContext) throws {
+        var uniforms = PointSpriteUniforms(textureTransform: pointSpriteTextureTransform, softness: pointSpriteSoftness)
+        let length = MemoryLayout<PointSpriteUniforms>.stride
+        let slice = try context.recorder.allocate(length: length)
+        withUnsafeBytes(of: &uniforms) { bytes in
+            if let address = bytes.baseAddress { slice.contents.copyMemory(from: address, byteCount: length) }
+        }
+        try context.setFragmentBuffer(slice.buffer, offset: slice.offset, index: .PointSprite)
+    }
+
+    /// The alpha cutoff, in the draw's arena, read when drawing and casting shadows alike.
+    private func recordShadowAlpha(cutoff: Float, in context: MaterialDrawContext) throws {
+        var uniforms = ShadowAlphaUniforms(cutoff: cutoff)
+        let length = MemoryLayout<ShadowAlphaUniforms>.stride
+        let slice = try context.recorder.allocate(length: length)
+        withUnsafeBytes(of: &uniforms) { bytes in
+            if let address = bytes.baseAddress { slice.contents.copyMemory(from: address, byteCount: length) }
+        }
+        try context.setFragmentBuffer(slice.buffer, offset: slice.offset, index: .ShadowAlpha)
     }
 
     private func recordUniforms(in context: MaterialDrawContext, shader: Shader, shadow: Bool, usage: PipelineResourceUsage?) throws {
@@ -522,12 +596,17 @@ open class Material: Codable {
         return snapshot
     }
 
+    /// What a caster's depth is pushed back by in a shadow map when its material sets no bias of its
+    /// own: in proportion to how steeply it faces away from the light, so sloped surfaces don't
+    /// shadow themselves. Negative, as depth is reversed: nearer the light is greater.
+    static let shadowCasterDepthBias = DepthBias(bias: 0.0, slope: -1.5, clamp: 0.0)
+
     private func recordDepthState(in context: MaterialDrawContext, shadow: Bool) {
         let renderContext = context.renderContext
         guard renderContext.depthPixelFormat != .invalid else { return }
         context.setDepthStencilState(
             (!shadow && renderContext.alphaOitEnabled) ? alphaOitDepthStencilState : depthStencilState,
-            bias: depthBias,
+            bias: shadow ? (depthBias ?? Self.shadowCasterDepthBias) : depthBias,
             clipMode: depthClipMode
         )
     }
@@ -809,7 +888,8 @@ open class Material: Codable {
 
     public func cloneProperties(clone: Material) {
         clone.label = label
-        clone.vertexDescriptor = vertexDescriptor
+        clone.setVertexLayout(vertexDescriptor, attributeBindings: renderingConfiguration.attributeBindings,
+                              attributeNamesID: renderingConfiguration.attributeNamesID)
         clone.instancing = instancing
         clone.lighting = lighting
         clone.lightCount = lightCount
@@ -819,6 +899,10 @@ open class Material: Codable {
         clone.onUpdate = onUpdate
 
         clone.renderingConfiguration = renderingConfiguration
+        clone.pointSpriteSoftness = pointSpriteSoftness
+        clone.pointSpriteTexture = pointSpriteTexture
+        clone.pointSpriteTextureTransform = pointSpriteTextureTransform
+        clone.shadowAlpha = shadowAlpha
 
         clone.depthCompareFunction = depthCompareFunction
         clone.depthWriteEnabled = depthWriteEnabled

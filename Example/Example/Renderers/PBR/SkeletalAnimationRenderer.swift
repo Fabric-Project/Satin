@@ -62,7 +62,7 @@ final class SkeletalAnimationRenderer: BaseRenderer {
         }
 
         // Scaled to the stage and centered at the origin; the cyclorama's floor meets its base.
-        let bounds = loaded.root.worldBounds
+        let bounds = loaded.root.worldBounds ?? Bounds(min: .zero, max: .zero)
         let scale = modelSize / max(simd_reduce_max(bounds.size), .leastNormalMagnitude)
         loaded.root.scale = .init(repeating: scale)
         loaded.root.position = -bounds.center * scale

@@ -141,14 +141,23 @@ public final class ShaderPipelineCache: Sendable {
               let library = try ShaderLibraryCache.getLibrary(configuration: configuration.getLibraryConfiguration(), device: context.device)
         else { return nil }
 
-        guard let vertexFunction = library.makeFunction(name: configuration.shadowFunctionName) ?? library.makeFunction(name: configuration.vertexFunctionName) else { return nil }
+        // Alpha that shapes the shadow needs the material's own vertex output, point size and texture
+        // coordinates included, and its shadow fragment to read it. Without one, or for opaque
+        // alpha, the shadow is depth only.
+        let shadowFragment = configuration.rendering.shadowAlphaMode == .opaque
+            ? nil
+            : library.makeFunction(name: configuration.shadowFragmentFunctionName)
+        let vertexFunction = shadowFragment == nil
+            ? library.makeFunction(name: configuration.shadowFunctionName) ?? library.makeFunction(name: configuration.vertexFunctionName)
+            : library.makeFunction(name: configuration.vertexFunctionName)
+        guard let vertexFunction else { return nil }
 
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.label = configuration.label + " Shadow"
 
         descriptor.vertexDescriptor = configuration.rendering.vertexDescriptor
         descriptor.vertexFunction = vertexFunction
-        descriptor.fragmentFunction = nil
+        descriptor.fragmentFunction = shadowFragment
 
         if let tessellationDescriptor = configuration.rendering.tessellationDescriptor {
             descriptor.tessellationPartitionMode = tessellationDescriptor.partitionMode

@@ -76,9 +76,9 @@ vertex SlugTextVertexData slugTextVertex(
     float2 dilatedPosition = 0.0;
     float2 dilatedUV = dilate(
         in.position.xy,
-        in.custom1.xy,
-        in.custom0.xy,
-        make_float2x2(in.custom2),
+        in.glyphBounds.xy,
+        in.glyphData.xy,
+        make_float2x2(in.inverseJacobian),
         transpose(transform),
         viewportSize,
         dilatedPosition
@@ -87,9 +87,9 @@ vertex SlugTextVertexData slugTextVertex(
     SlugTextVertexData out;
     out.position = transform * float4(dilatedPosition, 0.0, 1.0);
     out.texcoord = dilatedUV;
-    out.cornerNormal = in.custom1.xy;
-    out.bandTransform = in.custom3;
-    out.glyph = unpackGlyph(in.custom0.zw);
+    out.cornerNormal = in.glyphBounds.xy;
+    out.bandTransform = in.bandTransform;
+    out.glyph = unpackGlyph(in.glyphData.zw);
     return out;
 }
 

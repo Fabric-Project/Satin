@@ -23,7 +23,7 @@ final class SlugTextTests: XCTestCase {
             bandTexture: atlas.bandTexture
         )
 
-        material.vertexDescriptor = geometry.vertexDescriptor
+        material.setVertexLayout(of: geometry)
         material.setup()
 
         XCTAssertNotNil(material.getPipeline(renderContext: context, shadow: false))

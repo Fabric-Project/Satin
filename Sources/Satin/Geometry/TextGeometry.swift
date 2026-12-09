@@ -40,8 +40,8 @@ public final class TextGeometry: Geometry {
         self.font = font
         super.init(context: context)
 
-        addAttribute(positionBuffer, for: .Position)
-        addAttribute(texcoordBuffer, for: .Texcoord)
+        try! addAttribute(positionBuffer, named: .position)
+        try! addAttribute(texcoordBuffer, named: .texcoord)
         setElements(indexElementBuffer)
 
         updateGeometryData()
@@ -143,5 +143,9 @@ public final class TextGeometry: Geometry {
     override public func update() {
         updateGeometryData()
         super.update()
+    }
+
+    override public func prepareVertexData() {
+        updateGeometryData()
     }
 }
