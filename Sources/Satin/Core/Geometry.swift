@@ -331,7 +331,6 @@ open class Geometry {
         }
     }
 
-    public var indexType: MTLIndexType? { elementBuffer?.type }
     public var indexCount: Int { elementBuffer?.count ?? 0 }
 
     public private(set) var indexBuffer: MTLBuffer? {
@@ -523,19 +522,19 @@ open class Geometry {
             return
         }
         let elements = context.elements ?? self
-        if let indexedDrawArguments, context.elements == nil, let indexBuffer, let indexType {
-            context.drawIndexedPrimitives(type: primitiveType, indexType: indexType, indexBuffer: indexBuffer,
+        if let indexedDrawArguments, context.elements == nil, let indexBuffer {
+            context.drawIndexedPrimitives(type: primitiveType, indexType: .uint32, indexBuffer: indexBuffer,
                                           indexBufferOffset: indexBufferOffset + context.indexBufferOffset,
                                           indirectBuffer: indexedDrawArguments.buffer, indirectBufferOffset: indexedDrawArguments.offset)
             return
         }
-        if let indexBuffer = elements.indexBuffer, let indexType = elements.indexType {
+        if let indexBuffer = elements.indexBuffer {
             let indexCount = elements.indexCount
             if indexCount > 0 {
                 context.drawIndexedPrimitives(
                     type: primitiveType,
                     indexCount: indexCount,
-                    indexType: indexType,
+                    indexType: .uint32,
                     indexBuffer: indexBuffer,
                     indexBufferOffset: elements.indexBufferOffset + context.indexBufferOffset,
                     instanceCount: context.instanceCount
@@ -958,7 +957,7 @@ open class Geometry {
                 Int32(positionBufferAttribute.count),
                 elementBuffer?.data,
                 Int32(indexCount),
-                elementBuffer?.type == .uint32,
+                true,
                 false
             )
         }
@@ -969,7 +968,7 @@ open class Geometry {
                 Int32(positionBufferAttribute.count),
                 elementBuffer?.data,
                 Int32(indexCount),
-                elementBuffer?.type == .uint32,
+                true,
                 false
             )
         }
@@ -981,7 +980,7 @@ open class Geometry {
                 Int32(positionBufferAttribute.count),
                 elementBuffer?.data,
                 Int32(indexCount),
-                elementBuffer?.type == .uint32,
+                true,
                 false
             )
         }
@@ -993,7 +992,7 @@ open class Geometry {
                 Int32(interleavedBuffer.count),
                 elementBuffer?.data,
                 Int32(indexCount),
-                elementBuffer?.type == .uint32,
+                true,
                 false
             )
         }
@@ -1145,7 +1144,7 @@ open class Geometry {
         let vertexCount = positions.count / 3
         let bvh = positions.withUnsafeBytes { bytes in
             createBVHFromFloatData(bytes.baseAddress, 3, Int32(vertexCount), source.elementBuffer?.data,
-                                   Int32(source.indexCount), source.elementBuffer?.type == .uint32, false)
+                                   Int32(source.indexCount), true, false)
         }
         if let posedBVH { freeBVH(posedBVH) }
         posedBVH = bvh

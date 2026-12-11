@@ -20,8 +20,8 @@ public struct GeometrySnapshot {
     /// How many of `indices` a GPU pass counted, when one did; `indices.count` is then their capacity.
     /// Its count is its first UInt32.
     public let indexedDrawArguments: IndexedDrawArguments?
-    /// Attributes the snapshot couldn't carry: per-instance data, layouts no `AttributeScalar` names,
-    /// or attributes with fewer elements than there are vertices.
+    /// Attributes the snapshot couldn't carry: per-instance data, half floats, layouts no
+    /// `AttributeScalar` names, or attributes with fewer elements than there are vertices.
     public let leftOut: [AttributeName]
     /// The geometry has a joint palette, its pose, which the snapshot doesn't carry: its joint
     /// attributes are in `points`, drawn unposed. A pieces' joints, which `Geometry.setPieces` makes
@@ -54,8 +54,6 @@ public enum GeometrySnapshotError: Error, Equatable {
     case missingPosition
     /// A uint32 index too big for an int32 index list: only 0xFFFFFFFF, restart, is.
     case indexOutOfRange(position: Int, value: UInt32)
-    /// uint16 indices only the GPU holds can't be widened to int32 without a GPU pass.
-    case gpuShortIndices
 }
 
 /// A source buffer as it was copied: its identity and how many times it had changed.
@@ -124,13 +122,15 @@ public extension Geometry {
     }
 
     /// `attribute` published: itself when it already is, else a copy of its data, or the previous
-    /// snapshot's copy when its source hasn't changed. Nil for a layout no `AttributeScalar` names.
+    /// snapshot's copy when its source hasn't changed. Nil for half floats, and for a layout no
+    /// `AttributeScalar` names.
     private func publishedSnapshot(of attribute: VertexAttribute, name: AttributeName, previous: GeometrySnapshot?,
                                    interleavedCopies: inout [(source: SnapshotSource, buffer: MTLBuffer)],
                                    allocator: GPUAllocator) throws -> (source: SnapshotSource, attribute: PublishedAttribute)?
     {
         let count = vertexCount
         if let published = attribute as? PublishedAttribute {
+            guard published.layout.scalar != .float16 else { return nil }
             return (SnapshotSource(id: published.id, revision: 0), published)
         }
         guard let element = Self.scalarAndComponents(of: attribute.format) else { return nil }
@@ -194,7 +194,6 @@ public extension Geometry {
         // Adopted indices are published already: uint32 ones are int32 ones as they are.
         guard let data = elementBuffer.data else {
             guard let adopted = elementBuffer.buffer else { return nil }
-            guard elementBuffer.type == .uint32 else { throw GeometrySnapshotError.gpuShortIndices }
             return PublishedAttribute(adopting: adopted,
                                       layout: AttributeLayout(scalar: .int32, components: 1, byteOffset: elementBuffer.byteOffset, byteStride: 4),
                                       count: count, isCPUWritten: false)
@@ -202,36 +201,26 @@ public extension Geometry {
 
         let buffer = try allocator.makeBuffer(length: max(count, 1) * 4, memoryClass: .cpuWrites, label: "Geometry Snapshot Indices")
         let destination = buffer.contents().bindMemory(to: Int32.self, capacity: max(count, 1))
-        if elementBuffer.type == .uint32 {
-            let source = UnsafeRawPointer(data).bindMemory(to: UInt32.self, capacity: count)
-            for position in 0 ..< count {
-                let value = source[position]
-                guard value <= UInt32(Int32.max) || value == UInt32.max else {
-                    throw GeometrySnapshotError.indexOutOfRange(position: position, value: value)
-                }
-                destination[position] = Int32(bitPattern: value)
+        let source = UnsafeRawPointer(data).bindMemory(to: UInt32.self, capacity: count)
+        for position in 0 ..< count {
+            let value = source[position]
+            guard value <= UInt32(Int32.max) || value == UInt32.max else {
+                throw GeometrySnapshotError.indexOutOfRange(position: position, value: value)
             }
-        } else {
-            let source = UnsafeRawPointer(data).bindMemory(to: UInt16.self, capacity: count)
-            for position in 0 ..< count {
-                let value = source[position]
-                destination[position] = value == UInt16.max ? -1 : Int32(value)
-            }
+            destination[position] = Int32(bitPattern: value)
         }
         return PublishedAttribute(adopting: buffer, layout: layout, count: count, isCPUWritten: true)
     }
 
-    /// The scalar and component count of a vertex format, or nil for one no `AttributeScalar` names.
+    /// The scalar and component count of a vertex format, or nil for one no `AttributeScalar` names
+    /// or a snapshot doesn't carry: half floats, which loaders promote to float32, so points and
+    /// streams made from a snapshot are float32.
     private static func scalarAndComponents(of format: MTLVertexFormat) -> (scalar: AttributeScalar, components: Int)? {
         switch format {
             case .float: return (.float32, 1)
             case .float2: return (.float32, 2)
             case .float3: return (.float32, 3)
             case .float4: return (.float32, 4)
-            case .half: return (.float16, 1)
-            case .half2: return (.float16, 2)
-            case .half3: return (.float16, 3)
-            case .half4: return (.float16, 4)
             case .int: return (.int32, 1)
             case .int2: return (.int32, 2)
             case .int3: return (.int32, 3)

@@ -129,8 +129,8 @@ final class GeometryBufferObserverTests: XCTestCase {
 
     func testReplacingTheElementBufferStopsNotificationsFromTheOldOne() {
         let geometry = Geometry(context: context)
-        let original = ElementBuffer(type: .uint32, data: nil, count: 0, source: nil)
-        let replacement = ElementBuffer(type: .uint32, data: nil, count: 0, source: nil)
+        let original = ElementBuffer(data: nil, count: 0, source: nil)
+        let replacement = ElementBuffer(data: nil, count: 0, source: nil)
         geometry.setElements(original)
         geometry.setElements(replacement)
         let counter = UpdateCounter(geometry)
@@ -179,7 +179,7 @@ final class GeometryBufferObserverTests: XCTestCase {
 
     func testABufferOutlivingItsGeometryHoldsNoObserverAndIsSafeToChange() throws {
         let positions = makePositions(extent: 1)
-        let elements = ElementBuffer(type: .uint32, data: nil, count: 0, source: nil)
+        let elements = ElementBuffer(data: nil, count: 0, source: nil)
         weak var releasedGeometry: Geometry?
         do {
             let geometry = Geometry(context: context)

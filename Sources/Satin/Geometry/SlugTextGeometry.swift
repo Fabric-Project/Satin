@@ -96,7 +96,7 @@ public final class SlugTextGeometry: Geometry {
     private let bandTransformBuffer = Float4BufferAttribute(defaultValue: .zero, data: [])
 
     private var indices: [UInt32] = []
-    private let indexElementBuffer = ElementBuffer(type: .uint32, data: nil, count: 0, source: nil)
+    private let indexElementBuffer = ElementBuffer(data: nil, count: 0, source: nil)
 
     private let quadMargin: Float = 0.02
 

@@ -63,7 +63,6 @@ open class SatinGeometry: Geometry {
         if geometryData.indexCount > 0, let indexData = geometryData.indexData {
             setElements(
                 ElementBuffer(
-                    type: .uint32,
                     data: indexData,
                     count: Int(geometryData.indexCount) * 3,
                     source: geometryData

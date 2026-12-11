@@ -50,7 +50,7 @@ final class GeometryContentRevisionTests: XCTestCase {
         _ = indices.initialize(from: [0, 1, 2])
         defer { indices.deallocate() }
         assertRaises(geometry, "setting indices") {
-            geometry.setElements(ElementBuffer(type: .uint32, data: UnsafeMutableRawPointer(indices.baseAddress), count: indices.count, source: nil))
+            geometry.setElements(ElementBuffer(data: UnsafeMutableRawPointer(indices.baseAddress), count: indices.count, source: nil))
         }
         assertRaises(geometry, "supplying bounds") { geometry.suppliedBounds = Bounds(min: .zero, max: .one) }
         assertRaises(geometry, "changing the primitive") { geometry.primitiveType = .point }

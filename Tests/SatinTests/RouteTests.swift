@@ -35,7 +35,7 @@ final class RouteTests: XCTestCase {
         let mesh = Mesh(context: context, geometry: geometry, material: nil)
         for material in materials {
             // The box's own indices; the box keeps them alive.
-            let elements = ElementBuffer(type: boxElements.type, data: boxElements.data, count: boxElements.count, source: geometry)
+            let elements = ElementBuffer(data: boxElements.data, count: boxElements.count, source: geometry)
             mesh.addSubmesh(Submesh(context: context, elementBuffer: elements, material: material))
         }
         mesh.update()

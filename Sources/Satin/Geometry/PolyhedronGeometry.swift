@@ -128,7 +128,6 @@ public final class PolyhedronGeometry: Geometry {
 
         setElements(
             ElementBuffer(
-                type: .uint32,
                 data: &indexData,
                 count: indexData.count,
                 source: indexData

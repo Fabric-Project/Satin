@@ -301,7 +301,7 @@ public final class StrokeGeometry: Geometry {
 
     private var geometryData: StrokeGeometryData = createStrokeGeometryData()
     private let ribbonVertexBuffer = InterleavedBuffer(index: .Vertices, data: nil, stride: MemoryLayout<StrokeVertex>.stride, count: 0, source: nil)
-    private let ribbonIndexBuffer = ElementBuffer(type: .uint32, data: nil, count: 0, source: nil)
+    private let ribbonIndexBuffer = ElementBuffer(data: nil, count: 0, source: nil)
 
     public init(context: Context) {
         super.init(context: context, primitiveType: .triangle, windingOrder: .counterClockwise)

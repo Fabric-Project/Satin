@@ -45,12 +45,7 @@ public final class TessellationGeometry: Geometry {
     }
 
     public var controlPointIndexType: MTLTessellationControlPointIndexType {
-        guard let indexType else { return .none }
-        if indexType == .uint32 {
-            return .uint32
-        } else {
-            return .uint16
-        }
+        elementBuffer == nil ? .none : .uint32
     }
 
     public init(baseGeometry: Geometry) {

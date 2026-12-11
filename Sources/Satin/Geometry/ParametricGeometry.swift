@@ -82,7 +82,6 @@ public final class ParametricGeometry: Geometry {
         if indexData.count > 0 {
             setElements(
                 ElementBuffer(
-                    type: .uint32,
                     data: &indexData,
                     count: indexData.count,
                     source: indexData

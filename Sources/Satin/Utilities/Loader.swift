@@ -5,6 +5,7 @@
 //  Created by Reza Ali on 4/3/23.
 //
 
+import Accelerate
 import Foundation
 import Metal
 import MetalKit
@@ -171,6 +172,8 @@ func loadMesh(mdlMesh: MDLMesh, context: Context, textureLoader: MTKTextureLoade
                                 offset: offset
                             ), named: attributeName
                         )
+                    case .half, .half2, .half3, .half4:
+                        addPromotedHalfAttribute(attribute, named: attributeName, bytes: bytes, offset: offset, stride: stride, count: count, to: geometry)
                     default:
                         print("Format not supported: \(attribute.name), \(attribute.format)")
                 }
@@ -218,6 +221,8 @@ func loadMesh(mdlMesh: MDLMesh, context: Context, textureLoader: MTKTextureLoade
                         try! geometry.addAttribute(
                             FloatBufferAttribute(defaultValue: .zero, data: data), named: attributeName
                         )
+                    case .half, .half2, .half3, .half4:
+                        addPromotedHalfAttribute(attribute, named: attributeName, bytes: bytes, offset: attribute.offset, stride: stride, count: count, to: geometry)
                     default:
                         print("Format not supported: \(attribute.name), \(attribute.format)")
                 }
@@ -246,7 +251,6 @@ func loadMesh(mdlMesh: MDLMesh, context: Context, textureLoader: MTKTextureLoade
                                 context: context,
                                 label: mdlSubmesh.name,
                                 elementBuffer: ElementBuffer(
-                                    type: .uint32,
                                     data: indexBytes,
                                     count: indexCount,
                                     source: indexBuffer
@@ -266,7 +270,6 @@ func loadMesh(mdlMesh: MDLMesh, context: Context, textureLoader: MTKTextureLoade
                 let indexBuffer = mdlSubmesh.indexBuffer(asIndexType: .uInt32)
                 geometry.setElements(
                     ElementBuffer(
-                        type: .uint32,
                         data: indexBuffer.map().bytes,
                         count: mdlSubmesh.indexCount,
                         source: indexBuffer
@@ -284,6 +287,53 @@ func loadMesh(mdlMesh: MDLMesh, context: Context, textureLoader: MTKTextureLoade
     stnMesh.cullMode = cullMode(forFaces: faces)
 
     return stnMesh
+}
+
+/// Adds `attribute`, stored as half floats, to `geometry` as float32: Satin geometry carries no
+/// half data, so what draws, snapshots and becomes points or streams is float32 from the start.
+/// `count` vertices, `stride` bytes apart, from `offset` in `bytes`; converted once, here.
+private func addPromotedHalfAttribute(_ attribute: MDLVertexAttribute, named name: AttributeName, bytes: UnsafeMutableRawPointer,
+                                      offset: Int, stride: Int, count: Int, to geometry: Geometry) {
+    switch attribute.format {
+        case .half:
+            try! geometry.addAttribute(
+                FloatBufferAttribute(defaultValue: .zero, data: promotedHalves(bytes, offset: offset, stride: stride, count: count, components: 1, filling: Float.zero)),
+                named: name
+            )
+        case .half2:
+            try! geometry.addAttribute(
+                Float2BufferAttribute(defaultValue: .zero, data: promotedHalves(bytes, offset: offset, stride: stride, count: count, components: 2, filling: simd_float2.zero)),
+                named: name
+            )
+        case .half3:
+            try! geometry.addAttribute(
+                Float3BufferAttribute(defaultValue: .zero, data: promotedHalves(bytes, offset: offset, stride: stride, count: count, components: 3, filling: simd_float3.zero)),
+                named: name
+            )
+        case .half4:
+            try! geometry.addAttribute(
+                Float4BufferAttribute(defaultValue: .one, data: promotedHalves(bytes, offset: offset, stride: stride, count: count, components: 4, filling: simd_float4.zero)),
+                named: name
+            )
+        default:
+            break
+    }
+}
+
+/// `count` elements of `components` half floats each, `stride` bytes apart from `offset` in
+/// `bytes`, converted to float32 in one vImage pass, one `Element` (`components` floats, padded
+/// as `Element` is) per vertex.
+private func promotedHalves<Element>(_ bytes: UnsafeMutableRawPointer, offset: Int, stride: Int, count: Int, components: Int,
+                                     filling: Element) -> [Element] {
+    var elements = [Element](repeating: filling, count: count)
+    guard count > 0 else { return elements }
+    var source = vImage_Buffer(data: bytes + offset, height: vImagePixelCount(count), width: vImagePixelCount(components), rowBytes: stride)
+    elements.withUnsafeMutableBytes { destinationBytes in
+        var destination = vImage_Buffer(data: destinationBytes.baseAddress, height: vImagePixelCount(count),
+                                        width: vImagePixelCount(components), rowBytes: MemoryLayout<Element>.stride)
+        _ = vImageConvert_Planar16FtoPlanarF(&source, &destination, vImage_Flags(kvImageNoFlags))
+    }
+    return elements
 }
 
 /// Normals as every loaded mesh gets them.

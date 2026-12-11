@@ -48,8 +48,9 @@ class ARPlaneMesh: Mesh {
         positionBuffer.data = anchor.geometry.vertices
         texcoordBuffer.data = anchor.geometry.textureCoordinates
 
-        var elements = anchor.geometry.triangleIndices
-        geometry.setElements(ElementBuffer(type: .uint16, data: &elements, count: elements.count, source: elements))
+        // ARKit's uint16 indices, widened to Satin's uint32 ones.
+        var elements = anchor.geometry.triangleIndices.map { UInt32($0) }
+        geometry.setElements(ElementBuffer(data: &elements, count: elements.count, source: elements))
     }
 }
 

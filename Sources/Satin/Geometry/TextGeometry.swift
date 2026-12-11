@@ -33,7 +33,7 @@ public final class TextGeometry: Geometry {
     private let texcoordBuffer = Float2BufferAttribute(defaultValue: .zero, data: [])
 
     private var indices: [UInt32] = []
-    private let indexElementBuffer = ElementBuffer(type: .uint32, data: nil, count: 0, source: nil)
+    private let indexElementBuffer = ElementBuffer(data: nil, count: 0, source: nil)
 
     public init(context: Context, text: String, font: FontAtlas) {
         self.text = text

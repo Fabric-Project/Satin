@@ -2,6 +2,14 @@
 
 Satin now records every draw into plain-data render packets and encodes them per pass, instead of each object encoding itself into the live render encoder. Rendering the same scene more than once a frame (an Iterator, a render-to-texture) uses one **submission** with a **record** per iteration, in place of repeated encoding. This guide lists every public change and what to write instead.
 
+## uint32 indices
+
+Drop `type:` from `ElementBuffer(type:data:count:source:)` and `ElementBuffer(adopting:type:count:byteOffset:)`. Indices are always uint32: widen uint16 ones where you make them (`indices.map { UInt32($0) }`), and keep a restart index as `UInt32.max`. Replace `geometry.indexType` with `.uint32`, `elementBuffer.size` with `ElementBuffer.size`, and drop any `gpuShortIndices` case from switches over `GeometrySnapshotError`.
+
+## Half vertex data
+
+Loaded models' half-float attributes arrive as float32 (`FloatBufferAttribute` to `Float4BufferAttribute`), so nothing that reads loaded geometry handles half. `Geometry.snapshot` no longer carries half attributes: a geometry you build with half vertex formats, or with published float16 attributes, snapshots without them, and they're listed in `leftOut`. Build such geometry with float32 attributes to keep them in snapshots.
+
 ## Easing functions in Metal
 
 `Easing.metal`'s functions are renamed to `ease` plus the Swift case's name and take only `t` from 0 to 1: `inOutQuad(t)` → `easeInOutQuad(t)`, `linear(t)` → `easeLinear(t)`. The four-argument `(t, b, c, d)` forms are gone: write `b + c * easeInOutQuad(t / d)`. From Swift, `easing.metalFunctionName` names the function for generated source. Curves whose old Metal formula differed from Swift's now match Swift.
@@ -20,7 +28,7 @@ Attributes are added and found by name; slots are Satin's to assign.
 
 ## GPU-authored point strips
 
-Exhaustive switches over `PointTopology` must handle `.gpuStrips(GPUPointStrips)`. A producer supplies ordered, nonoverlapping 16-byte records (`uint4(start, count, closed, 0)`) and uint32 indices separated/padded with `UInt32.max` restarts. Ranges and indices must stay within live points. Publish new immutable buffers for each result; validation checks buffer extents, not GPU contents. `Points.drawArguments` is allowed with GPU strips and counts packed live points. Strip draws use the supplied index buffer, while point/list draws use the live count. GPU tessellation accepts these strips; CPU tessellation returns nil. `ElementBuffer(adopting:type:count:)` is available for GPU-written indices.
+Exhaustive switches over `PointTopology` must handle `.gpuStrips(GPUPointStrips)`. A producer supplies ordered, nonoverlapping 16-byte records (`uint4(start, count, closed, 0)`) and uint32 indices separated/padded with `UInt32.max` restarts. Ranges and indices must stay within live points. Publish new immutable buffers for each result; validation checks buffer extents, not GPU contents. `Points.drawArguments` is allowed with GPU strips and counts packed live points. Strip draws use the supplied index buffer, while point/list draws use the live count. GPU tessellation accepts these strips; CPU tessellation returns nil. `ElementBuffer(adopting:count:)` is available for GPU-written indices.
 
 ## Encoding happens on the thread that draws
 

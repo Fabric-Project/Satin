@@ -99,7 +99,7 @@ public enum GPUIndexPreparation {
         encoder.dispatchThreads(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 1, height: 1, depth: 1))
         encoder.endEncoding()
 
-        return (ElementBuffer(adopting: packed, type: .uint32, count: capacity),
+        return (ElementBuffer(adopting: packed, count: capacity),
                 try IndexedDrawArguments(buffer: arguments, offset: 0))
     }
 

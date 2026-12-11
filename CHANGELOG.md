@@ -1,5 +1,15 @@
 # Satin 2.0 Changelog
 
+## Indices are uint32
+
+- `ElementBuffer` holds uint32 indices only: `init(data:count:source:)` and `init(adopting:count:byteOffset:)` drop `type:`, `type` is gone and `size` is now static. `Geometry.indexType` is gone; indexed draws use `.uint32`. `ARPlaneMesh` widens ARKit's uint16 indices as it takes them.
+- `GeometrySnapshotError.gpuShortIndices` is gone, as no geometry has 16-bit indices to widen.
+
+## Half vertex data loads as float32
+
+- Loading a model promotes vertex attributes stored as half floats (`half` to `half4`) to float32 attributes, converted once with vImage. Before, the loader printed "Format not supported" and dropped them, so a model with half normals or texture coordinates loaded without them.
+- `Geometry.snapshot` leaves half attributes out (`leftOut`), published ones included, rather than carrying them as float16. Points and streams made from a snapshot are float32 only.
+
 ## Path sweeps and frames
 
 - New `GPUPathSweep`: sweeps a closed 2D profile along each stroke of published points on the GPU, with no readback, into tubes, rails and extrusions. Each point places a ring of the profile in its transported frame (`GPUPathFrames`), in the plane bisecting its bend and stretched across it by up to 4 times so bends don't pinch; neighbouring rings join in side quads, and open strokes get flat caps fanned around their end points. Where an open stroke ends at the place the next stroke starts, both ends lie in the plane bisecting the two, so their caps meet flush at an angle instead of overlapping. Closed strokes spread transport's leftover twist along their length so they meet themselves with no seam. Branches are separate strokes that overlap their parent; nothing is welded. `.size` scales the radius, `.color` colors each ring, and `.normal` or `.rotation` faces the profile's +y in place of the transported frame. A profile either way round faces out, and may have a GPU-written count; a last profile point that repeats the first, as a closed path's does, is left out, so one closed path serves as both path and profile. Every point writes three triangles per profile point, collapsing those it doesn't draw, so nothing is counted; the result is Points whose count the GPU wrote. Needing more than `GPUStrokeTessellation.maximumVertexCount(device:)` vertices throws `tooManyVertices`.

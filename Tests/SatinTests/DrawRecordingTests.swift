@@ -207,7 +207,7 @@ final class DrawRecordingTests: XCTestCase {
         let elements = try XCTUnwrap(geometry.elementBuffer)
         let mesh = Mesh(context: context, geometry: geometry, material: nil)
         for count in [elements.count, 3] {
-            let submeshElements = ElementBuffer(type: elements.type, data: elements.data, count: count, source: geometry)
+            let submeshElements = ElementBuffer(data: elements.data, count: count, source: geometry)
             mesh.addSubmesh(Submesh(context: context, elementBuffer: submeshElements, material: BasicColorMaterial(context: context)))
         }
 

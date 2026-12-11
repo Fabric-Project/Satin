@@ -85,7 +85,7 @@ final class PointsTests: XCTestCase {
     func testAdoptedIndicesKeepTheirOffset() throws {
         let context = try makeContext()
         let buffer = try XCTUnwrap(context.device.makeBuffer(length: 32, options: .storageModeShared))
-        let indices = ElementBuffer(adopting: buffer, type: .uint32, count: 3, byteOffset: 8)
+        let indices = ElementBuffer(adopting: buffer, count: 3, byteOffset: 8)
         XCTAssertEqual(indices.byteOffset, 8)
         let geometry = Geometry(context: context, points: try Points(attributes: [(.position, try floats3(count: 3, context))], bounds: nil),
                                 indices: indices, primitiveType: .triangle)
@@ -167,7 +167,7 @@ final class PointsTests: XCTestCase {
     private func indexBuffer(_ indices: [UInt32], _ context: Context) throws -> ElementBuffer {
         let buffer = try XCTUnwrap(context.device.makeBuffer(length: max(indices.count, 1) * 4, options: .storageModeShared))
         if !indices.isEmpty { buffer.contents().copyMemory(from: indices, byteCount: indices.count * 4) }
-        return ElementBuffer(adopting: buffer, type: .uint32, count: indices.count)
+        return ElementBuffer(adopting: buffer, count: indices.count)
     }
 
     private func strokePoints(_ positions: ContiguousArray<simd_float3>, starts: ContiguousArray<UInt8>?, _ context: Context) throws -> Points {
