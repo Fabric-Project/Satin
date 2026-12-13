@@ -47,7 +47,6 @@ open class SpatialRenderer: Renderer, CompositorLayerConfiguration {
 
     var onDisappearAction: (() -> Void)?
 
-    public weak var errorDelegate: SatinErrorDelegate?
 
     open override func makeDefaultContext() -> Context {
         Context(
@@ -91,7 +90,8 @@ open class SpatialRenderer: Renderer, CompositorLayerConfiguration {
                 do {
                     try cleanup()
                 } catch {
-                    errorDelegate?.renderer(self, didFailWith: error)
+                    throw Satin.GPUError("Failed to cleanup renderer")
+//                    errorDelegate?.renderer(self, didFailWith: error)
                 }
                 onDisappearAction?()
                 return
