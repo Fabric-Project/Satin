@@ -21,7 +21,6 @@ open class PostProcessRenderEncoder {
             guard oldValue.width != size.width || oldValue.height != size.height else { return }
             updateViewport()
             updateColorTexture = true
-            updateColorMultisampleTexture = true
         }
     }
 
@@ -33,7 +32,6 @@ open class PostProcessRenderEncoder {
         didSet {
             guard oldValue != frameBufferOnly else { return }
             updateColorTexture = true
-            updateColorMultisampleTexture = true
         }
     }
 
@@ -41,10 +39,8 @@ open class PostProcessRenderEncoder {
     private lazy var frameArena = FrameArena(allocator: context.gpuAllocator, label: "\(label) Frame Arena")
     private let packetStoragePool = PacketStoragePool()
     private var updateColorTexture = true
-    private var updateColorMultisampleTexture = true
     /// The texture a pass draws into when its descriptor supplies none.
     public private(set) var colorTexture: MTLTexture?
-    private var colorMultisampleTexture: MTLTexture?
 
     private func colorAttachment(_ renderPassDescriptor: MTLRenderPassDescriptor) -> MTLRenderPassColorAttachmentDescriptor {
         guard let attachment = renderPassDescriptor.colorAttachments[0] else {
@@ -116,12 +112,8 @@ open class PostProcessRenderEncoder {
             colorAttachment.resolveTexture = originalResolveTexture
         }
 
-        if context.sampleCount > 1 {
-            colorAttachment.resolveTexture = renderTarget
-        }
-        else {
-            colorAttachment.texture = renderTarget
-        }
+        // The pass takes its sample count from this target, so a single-sample image is drawn into directly
+        colorAttachment.texture = renderTarget
 
         try draw(
             frame: frame,
@@ -167,12 +159,8 @@ open class PostProcessRenderEncoder {
             colorAttachment.resolveTexture = originalResolveTexture
         }
 
-        if context.sampleCount > 1 {
-            colorAttachment.resolveTexture = renderTarget
-        }
-        else {
-            colorAttachment.texture = renderTarget
-        }
+        // The pass takes its sample count from this target, so a single-sample image is drawn into directly
+        colorAttachment.texture = renderTarget
 
         try draw(
             frame: frame,
@@ -210,7 +198,9 @@ open class PostProcessRenderEncoder {
     private func prepareSubmission(frame: FrameTime, renderPassDescriptor inputDescriptor: MTLRenderPassDescriptor, mesh: Mesh,
                                    cameras: [Camera], viewports: [MTLViewport], viewMappings: [MTLVertexAmplificationViewMapping],
                                    preparationCommandBuffer: MTLCommandBuffer?) throws -> SealedSubmission {
-        let renderContext = fastRenderContext()
+        let descriptor = inputDescriptor.privateCopy()
+        prepare(descriptor)
+        let renderContext = self.renderContext(sampleCount: self.colorAttachment(descriptor).texture?.sampleCount ?? 1)
         let lease = frameArena.lease(frame: frame)
         let recorder = PacketRecorder(storage: packetStoragePool.lease(), lease: lease)
         var didRecord = false
@@ -230,8 +220,6 @@ open class PostProcessRenderEncoder {
         }
         mesh.beginOccurrence(frame: frame)
         let packets = try recorder.record(mesh, renderContext: renderContext, pass: .color, materialPass: .all, views: views)
-        let descriptor = inputDescriptor.privateCopy()
-        prepare(descriptor)
         var pass = RecordedRenderPass(descriptor: descriptor, label: label, viewports: viewports,
                                       amplificationCount: context.vertexAmplificationCount, viewMappings: viewMappings)
         pass.commands.append(.range(packets, viewIndex: 0))
@@ -239,21 +227,23 @@ open class PostProcessRenderEncoder {
         return SealedSubmission(frame: frame, recorder: recorder, lease: lease, pool: packetStoragePool, passes: [pass])
     }
 
+    /// A post-process pass draws at its target's sample count, not the context's: a full-screen quad
+    /// covers every sample, so multisampling it costs memory and changes nothing. A pass given a
+    /// single-sample texture, or none, draws single-sample into it or into `colorTexture`. A pass
+    /// given a multisample texture, such as a multisampled view's, resolves it, into `colorTexture`
+    /// when the descriptor names no resolve texture.
     private func prepare(_ renderPassDescriptor: MTLRenderPassDescriptor) {
         let colorAttachment = colorAttachment(renderPassDescriptor)
+        let wantsStore = colorStoreAction == .store || colorStoreAction == .storeAndMultisampleResolve
 
-        if context.sampleCount > 1 {
-            if colorAttachment.texture?.sampleCount != context.sampleCount {
-                setupColorMultisampleTexture()
-                colorAttachment.texture = colorMultisampleTexture
-            }
-
+        if let texture = colorAttachment.texture, texture.sampleCount > 1 {
             if colorAttachment.resolveTexture == nil {
                 setupColorTexture()
                 colorAttachment.resolveTexture = colorTexture
             }
 
-            colorAttachment.storeAction = colorStoreAction == .store || colorStoreAction == .storeAndMultisampleResolve
+            // A memoryless texture keeps nothing past the pass, so only its resolve can be stored
+            colorAttachment.storeAction = wantsStore && texture.storageMode != .memoryless
                 ? .storeAndMultisampleResolve
                 : .multisampleResolve
         }
@@ -263,9 +253,7 @@ open class PostProcessRenderEncoder {
                 colorAttachment.texture = colorTexture
             }
 
-            colorAttachment.storeAction = colorStoreAction == .store || colorStoreAction == .storeAndMultisampleResolve
-                ? .store
-                : .dontCare
+            colorAttachment.storeAction = wantsStore ? .store : .dontCare
         }
 
         colorAttachment.loadAction = colorLoadAction
@@ -285,28 +273,39 @@ open class PostProcessRenderEncoder {
         }
     }
 
-    /// The forward context for this encoder's formats, which never change.
-    lazy var forwardRenderContext = Context(
-        device: context.device,
-        sampleCount: context.sampleCount,
-        colorPixelFormat: colorPixelFormat,
-        depthPixelFormat: depthPixelFormat,
-        stencilPixelFormat: stencilPixelFormat,
-        vertexAmplificationCount: context.vertexAmplificationCount,
-        maxBuffersInFlight: context.maxBuffersInFlight,
-        renderingMode: .forward,
-        activeOutputs: .color,
-        alphaOitEnabled: false,
-        albedoPixelFormat: context.albedoPixelFormat,
-        normalsPixelFormat: context.normalsPixelFormat,
-        pbrPixelFormat: context.pbrPixelFormat,
-        velocityPixelFormat: context.velocityPixelFormat,
-        emissivePixelFormat: context.emissivePixelFormat,
-        gpuAllocator: context.gpuAllocator
-    )
+    /// The forward context for this encoder's formats, which never change, at the context's sample count.
+    lazy var forwardRenderContext = makeForwardRenderContext(sampleCount: context.sampleCount)
 
-    private func fastRenderContext() -> Context {
-        forwardRenderContext
+    /// The forward context for single-sample targets, which every image a post-process makes is.
+    lazy var singleSampleRenderContext = context.sampleCount == 1 ? forwardRenderContext : makeForwardRenderContext(sampleCount: 1)
+
+    private func makeForwardRenderContext(sampleCount: Int) -> Context {
+        Context(
+            device: context.device,
+            sampleCount: sampleCount,
+            colorPixelFormat: colorPixelFormat,
+            depthPixelFormat: depthPixelFormat,
+            stencilPixelFormat: stencilPixelFormat,
+            vertexAmplificationCount: context.vertexAmplificationCount,
+            maxBuffersInFlight: context.maxBuffersInFlight,
+            renderingMode: .forward,
+            activeOutputs: .color,
+            alphaOitEnabled: false,
+            albedoPixelFormat: context.albedoPixelFormat,
+            normalsPixelFormat: context.normalsPixelFormat,
+            pbrPixelFormat: context.pbrPixelFormat,
+            velocityPixelFormat: context.velocityPixelFormat,
+            emissivePixelFormat: context.emissivePixelFormat,
+            gpuAllocator: context.gpuAllocator
+        )
+    }
+
+    /// The render context whose pipelines match a target of this many samples.
+    private func renderContext(sampleCount: Int) -> Context {
+        if sampleCount == 1 { return singleSampleRenderContext }
+        precondition(sampleCount == context.sampleCount,
+                     "\(label) was given a \(sampleCount)-sample target; it draws single-sample or at its context's \(context.sampleCount) samples.")
+        return forwardRenderContext
     }
 
     private func setupColorTexture() {
@@ -320,34 +319,12 @@ open class PostProcessRenderEncoder {
         )
         descriptor.sampleCount = 1
         descriptor.usage = frameBufferOnly ? .renderTarget : [.renderTarget, .shaderRead, .shaderWrite]
-        descriptor.storageMode = .memoryless
+        // The pass stores or resolves into this texture, so it needs memory
+        descriptor.storageMode = .private
 
         colorTexture = context.device.makeTexture(descriptor: descriptor)
         colorTexture?.label = label + " Color Texture"
         updateColorTexture = false
-    }
-
-    private func setupColorMultisampleTexture() {
-        guard updateColorMultisampleTexture,
-              colorPixelFormat != .invalid,
-              context.sampleCount > 1,
-              size.width > 0,
-              size.height > 0
-        else { return }
-
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: colorPixelFormat,
-            width: Int(size.width),
-            height: Int(size.height),
-            mipmapped: false
-        )
-        descriptor.sampleCount = context.sampleCount
-        descriptor.usage = .renderTarget
-        descriptor.storageMode = .memoryless
-
-        colorMultisampleTexture = context.device.makeTexture(descriptor: descriptor)
-        colorMultisampleTexture?.label = label + " Color Multisample Texture"
-        updateColorMultisampleTexture = false
     }
 
     private func updateViewport() {

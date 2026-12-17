@@ -363,6 +363,29 @@ final class SealedSubmissionTests: XCTestCase {
         XCTAssertNotEqual(images[1], images[2])
     }
 
+    /// A multisampled context still draws its post-processes into single-sample images: the pass
+    /// follows the target, so the image is written and nothing is resolved into memoryless storage.
+    func testMultisampledContextPostprocessesIntoSingleSampleImage() throws {
+        let multisampled = Context(device: device, sampleCount: 4, colorPixelFormat: .bgra8Unorm, depthPixelFormat: .invalid)
+        let encoder = PostProcessRenderEncoder(context: multisampled, colorPixelFormat: .bgra8Unorm, frameBufferOnly: false)
+        encoder.resize((32, 32))
+        let material = BasicColorMaterial(context: multisampled)
+        material.set("Color", simd_float4(0, 1, 0, 1))
+        let mesh = Mesh(context: multisampled, geometry: QuadGeometry(context: multisampled), material: material)
+        let texture = try target()
+        let descriptor = MTLRenderPassDescriptor()
+        descriptor.colorAttachments[0].texture = texture
+        let commandBuffer = try XCTUnwrap(queue.makeCommandBuffer())
+        try encoder.draw(frame: .zero, renderPassDescriptor: descriptor, commandBuffer: commandBuffer, mesh: mesh, camera: OrthographicCamera(context: multisampled))
+        commandBuffer.commit()
+        commandBuffer.waitUntilCompleted()
+        XCTAssertEqual(commandBuffer.status, .completed, "\(String(describing: commandBuffer.error))")
+        let image = bytes(texture)
+        // bgra8: the middle pixel is green
+        let middle = (16 * 32 + 16) * 4
+        XCTAssertEqual(Array(image[middle..<middle + 4]), [0, 255, 0, 255])
+    }
+
     func testAbandonedSealedWorkReturnsItsStorageWithoutEncoding() throws {
         let encoder = RenderEncoder(context: context)
         encoder.resize((32, 32))
