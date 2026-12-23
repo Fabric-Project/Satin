@@ -1,5 +1,15 @@
 # Satin 2.0 Changelog
 
+## Generated geometry: one texture layout, no duplicate vertices, flat faces
+
+- Every generator lays out its texture as `PlaneGeometry` does: seen from the side its normals face, u runs to the right and v down, so v is 0 at the top, as an image's first row is. Box, Sphere, Cylinder, Cone, Capsule, Tube, Torus, Triangle, Circle, Arc, Rounded Rect, Extruded Rounded Rect, Cyclorama, Plane's `yz` and `zy`, `ParametricGeometry`, text faces and `PolyhedronGeometry` were upside down or mirrored, and change; Plane's other orientations, Quad, IcoSphere, OctaSphere, Squircle and Skybox already did. Extruded backs are mirrored so they read the right way round from behind.
+- IcoSphere and OctaSphere split their seam, where u wraps, and their poles, which take their triangles' u, so no triangle stretches the texture back across it; so do Rounded Rect's radial coordinates and Extruded Rounded Rect's sides. Rounded Box has texture coordinates, each triangle those of the box face its normal is closest to.
+- Generators return no duplicate vertices: vertices in one place with matching normals and texture coordinates are one, and triangles with no area, as at a sphere's poles, are dropped, so nothing draws differently. An IcoSphere's subdivided midpoints and a Capsule's rings where its caps meet its side are one vertex each. Vertices that differ, as at a seam or a box's edge, stay apart. The south pole of Sphere is exact, so it has no slivers facing any way.
+- Fixes: Capsule's v ignored its radius; Extruded Rounded Rect's sides ran past its back with more than one depth segment; `ParametricGeometry` normals were half length where both of a point's neighbour pairs were defined and zero at a pole; UV Disk's normal pointed along y, off its plane.
+- `SatinGeometry.flatFaces` and `ParametricGeometry.flatFaces` give every triangle its own corners, its face normal and the generator's texture coordinates, so it shades faceted, as `PolyhedronGeometry.flatFaces` does. Triangle i's corners are vertices 3i to 3i + 2. Changing it regenerates, so `contentRevision` goes up. Text with pieces keeps them.
+- New SatinCore `weldGeometryData`, `flattenGeometryData` and `smoothNormalsAtCoincidentVerticesOfGeometryData`.
+- `PolyhedronGeometry` without flat faces keeps one vertex per corner, so its faces across the seam where its spherical u wraps still stretch the texture.
+
 ## Indices are uint32
 
 - `ElementBuffer` holds uint32 indices only: `init(data:count:source:)` and `init(adopting:count:byteOffset:)` drop `type:`, `type` is gone and `size` is now static. `Geometry.indexType` is gone; indexed draws use `.uint32`. `ARPlaneMesh` widens ARKit's uint16 indices as it takes them.

@@ -44,6 +44,17 @@ public final class ParametricGeometry: Geometry {
         }
     }
 
+    /// Every triangle its own three corners, with its face normal and the grid's texture
+    /// coordinates, so it shades faceted; off, triangles share the grid's vertices. Line and point
+    /// surfaces have no triangles, so it changes nothing for them.
+    public var flatFaces: Bool = false {
+        didSet {
+            if oldValue != flatFaces {
+                _updateGeometry = true
+            }
+        }
+    }
+
     public var vertexData: [SatinVertex] = []
     public var indexData: [UInt32] = []
 
@@ -70,6 +81,7 @@ public final class ParametricGeometry: Geometry {
 
     func setupGeometry() {
         generateGeometry()
+        rebuildVertices()
 
         let interleavedBuffer = InterleavedBuffer(
             index: .Vertices,
@@ -130,6 +142,37 @@ public final class ParametricGeometry: Geometry {
         }
     }
 
+    /// Rebuilds the grid's vertices and indices without the duplicates it makes where triangles
+    /// have no area, as at a pole, or with every triangle its own corners when `flatFaces` is on.
+    private func rebuildVertices() {
+        let flatFaces = flatFaces
+        let triangleCount = indexData.count / 3
+        guard triangleCount > 0 else { return }
+        var rebuilt: GeometryData = vertexData.withUnsafeMutableBufferPointer { vertices in
+            indexData.withUnsafeMutableBytes { indexBytes in
+                var source = GeometryData(
+                    vertexCount: Int32(vertices.count),
+                    vertexData: vertices.baseAddress,
+                    indexCount: Int32(triangleCount),
+                    indexData: indexBytes.baseAddress?.assumingMemoryBound(to: TriangleIndices.self)
+                )
+                var result = createGeometryData()
+                if flatFaces {
+                    flattenGeometryData(&result, &source)
+                } else {
+                    weldGeometryData(&result, &source)
+                }
+                return result
+            }
+        }
+        defer { freeGeometryData(&rebuilt) }
+        // A surface whose triangles all have no area, as one of size zero, stays as generated.
+        guard rebuilt.indexCount > 0 else { return }
+        vertexData = Array(UnsafeBufferPointer(start: rebuilt.vertexData, count: Int(rebuilt.vertexCount)))
+        let indices = UnsafeRawPointer(rebuilt.indexData)?.assumingMemoryBound(to: UInt32.self)
+        indexData = Array(UnsafeBufferPointer(start: indices, count: Int(rebuilt.indexCount) * 3))
+    }
+
     public func generateGeometry() {
         vertexData.removeAll(keepingCapacity: true)
         indexData.removeAll(keepingCapacity: true)
@@ -181,35 +224,33 @@ public final class ParametricGeometry: Geometry {
 
                 let pt = posT - pos
                 let pr = posR - pos
-                let n0 = normalize(cross(pt, pr))
                 let pb = posB - pos
                 let pl = posL - pos
-                let n1 = normalize(cross(pb, pl))
 
+                // The average of the normals of the two neighbour pairs. At a pole a neighbour is
+                // the point itself, or a rounding error off it facing any way, so a pair with one
+                // that short gives none; a point with neither takes its triangles' normals below.
+                let collapsed = max(length(pt), length(pr), length(pb), length(pl)) * 1e-4
                 var normal = simd_make_float3(0.0, 0.0, 0.0)
-                var sum: Float = 0
-
-                if !n0.x.isNaN, !n0.y.isNaN, !n0.z.isNaN {
-                    normal = n0
-                    sum += 1
+                if length(pt) > collapsed, length(pr) > collapsed {
+                    normal += normalize(cross(pt, pr))
                 }
-
-                if !n1.x.isNaN, !n1.y.isNaN, !n1.z.isNaN {
-                    normal = n1
-                    sum += 1
+                if length(pb) > collapsed, length(pl) > collapsed {
+                    normal += normalize(cross(pb, pl))
                 }
-
-                if sum > 0 {
-                    normal.x = normal.x / sum
-                    normal.y = normal.y / sum
-                    normal.z = normal.z / sum
+                if length(normal) > 0, !normal.x.isNaN, !normal.y.isNaN, !normal.z.isNaN {
+                    normal = normalize(normal)
+                } else {
+                    normal = .zero
                 }
 
                 vertexData.append(
                     SatinVertex(
                         position: pos,
                         normal: normal,
-                        uv: simd_make_float2(uf / ruf, vf / rvf)
+                        // v counts down, so seen from the side the normals face, the texture
+                        // reads the right way round, as on a plane.
+                        uv: simd_make_float2(uf / ruf, 1.0 - vf / rvf)
                     )
                 )
 
@@ -230,6 +271,26 @@ public final class ParametricGeometry: Geometry {
                     indexData.append(UInt32(bl))
                 }
             }
+        }
+
+        normalizeCollapsedPoints()
+    }
+
+    /// Gives a point whose neighbours both collapse onto it, as a pole's do, the normal of the
+    /// triangles around it, which it otherwise has none of.
+    private func normalizeCollapsedPoints() {
+        guard vertexData.contains(where: { $0.normal == .zero }) else { return }
+        var sums = [simd_float3](repeating: .zero, count: vertexData.count)
+        for first in stride(from: 0, to: indexData.count, by: 3) {
+            let corners = [Int(indexData[first]), Int(indexData[first + 1]), Int(indexData[first + 2])]
+            let positions = corners.map { vertexData[$0].position }
+            let faceNormal = cross(positions[1] - positions[0], positions[2] - positions[0])
+            for corner in corners where vertexData[corner].normal == .zero {
+                sums[corner] += faceNormal
+            }
+        }
+        for vertex in vertexData.indices where vertexData[vertex].normal == .zero && length(sums[vertex]) > 0 {
+            vertexData[vertex].normal = normalize(sums[vertex])
         }
     }
 }

@@ -309,7 +309,9 @@ struct Polyhedron {
             let extent = max(upper.x - lower.x, upper.y - lower.y, .ulpOfOne)
             let first = UInt32(vertices.count)
             for (offset, corner) in face.enumerated() {
-                vertices.append(SatinVertex(position: corners[corner], normal: normal, uv: (planar[offset] - lower) / extent))
+                // v counts down `along`, so seen from outside the texture reads the right way round.
+                let uv = simd_float2(planar[offset].x - lower.x, upper.y - planar[offset].y) / extent
+                vertices.append(SatinVertex(position: corners[corner], normal: normal, uv: uv))
             }
             for offset in 1 ..< UInt32(face.count - 1) {
                 indices.append(contentsOf: [first, first + offset, first + offset + 1])
@@ -333,7 +335,10 @@ struct Polyhedron {
         }
         for (corner, position) in corners.enumerated() {
             let direction = normalize(position)
-            let uv = simd_float2(atan2(direction.z, direction.x) / (2 * .pi) + 0.5, asin(direction.y) / .pi + 0.5)
+            // As IcoSphereGeometry's: u runs to the right seen from outside, and v down from the top.
+            // A corner is one vertex, so the faces across the seam where u wraps stretch the texture
+            // back across it; flat faces have no seam.
+            let uv = simd_float2((atan2(direction.x, direction.z) + .pi) / (2 * .pi), acos(simd_clamp(direction.y, -1, 1)) / .pi)
             vertices.append(SatinVertex(position: position, normal: normalize(normals[corner]), uv: uv))
         }
     }

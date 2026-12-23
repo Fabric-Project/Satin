@@ -7,6 +7,9 @@
 
 #include <malloc/_malloc.h>
 #include <string.h>
+#include <algorithm>
+#include <cmath>
+#include <vector>
 
 #include "Geometry.h"
 #include "Types.h"
@@ -167,7 +170,7 @@ void createGeometryDataFromPaths(
             (SatinVertex) { .position = simd_make_float3(pt.x, pt.y, 0.0),
                     .normal = simd_make_float3(0.0, 0.0, 1.0),
                     .uv = simd_make_float2((pt.x - pathBounds[0])/(pathBounds[2] - pathBounds[0]),
-                                           (pt.y - pathBounds[1])/(pathBounds[3] - pathBounds[1]) )};
+                                           (pathBounds[3] - pt.y)/(pathBounds[3] - pathBounds[1]) )};
 //                                                       (float)pt.x / (float)pathLength ,
 //                                                       (float)pt.y / (float)pathLength ) };
 //                                .uv = simd_make_float2((float)j / (float)pathLength, 0.0) };
@@ -187,7 +190,7 @@ void createGeometryDataFromPath( simd_float2 *path, int length, GeometryData *ge
             .position = simd_make_float3(pt.x, pt.y, 0.0),
                 .normal = simd_make_float3(0.0, 0.0, 1.0),
                 .uv = simd_make_float2((pt.x - pathBounds[0])/(pathBounds[2] - pathBounds[0]),
-                                       (pt.y - pathBounds[1])/(pathBounds[3] - pathBounds[1]) )};
+                                       (pathBounds[3] - pt.y)/(pathBounds[3] - pathBounds[1]) )};
         //                                                       (float)pt.x / (float)pathLength ,
         //                                                       (float)pt.y / (float)pathLength ) };
         //                                .uv = simd_make_float2((float)j / (float)pathLength, 0.0) };
@@ -631,4 +634,226 @@ void unrollGeometryData(GeometryData *dest, GeometryData *src) {
     dest->indexData = NULL;
     dest->vertexCount = vertexIndex;
     dest->vertexData = vertices;
+}
+
+static bool isFinitePosition(simd_float3 position) {
+    return std::isfinite(position.x) && std::isfinite(position.y) && std::isfinite(position.z);
+}
+
+// Puts each vertex's place in `places`, numbered in order of first appearance, and returns how many
+// places there are. A vertex within the tolerance of a place's first vertex on every axis is that
+// place; a vertex with a position that isn't finite is a place of its own.
+static int placeVertices(GeometryData *data, std::vector<int> &places) {
+    const int vertexCount = data->vertexCount;
+    places.assign(vertexCount, -1);
+    if (vertexCount == 0) { return 0; }
+
+    bool hasBounds = false;
+    simd_float3 lower = simd_make_float3(0.0f);
+    simd_float3 upper = simd_make_float3(0.0f);
+    for (int i = 0; i < vertexCount; i++) {
+        const simd_float3 position = data->vertexData[i].position;
+        if (!isFinitePosition(position)) { continue; }
+        lower = hasBounds ? simd_min(lower, position) : position;
+        upper = hasBounds ? simd_max(upper, position) : position;
+        hasBounds = true;
+    }
+    const float tolerance = simd_reduce_max(upper - lower) * 1e-5f;
+
+    // Sorted along a direction no generator's grid lines up with, so few vertices share a key. Two
+    // vertices within the tolerance on every axis have keys within `keyTolerance` of each other.
+    const simd_float3 direction = simd_make_float3(0.7548777f, 0.5698403f, 0.3247180f);
+    const float keyTolerance = tolerance * (direction.x + direction.y + direction.z);
+    std::vector<float> keys(vertexCount);
+    std::vector<int> order(vertexCount);
+    for (int i = 0; i < vertexCount; i++) {
+        const simd_float3 position = data->vertexData[i].position;
+        // Not finite: first in the order, and never within a window.
+        keys[i] = isFinitePosition(position) ? simd_dot(position, direction) : -INFINITY;
+        order[i] = i;
+    }
+    std::sort(order.begin(), order.end(), [&keys](int a, int b) { return keys[a] < keys[b]; });
+
+    int placeCount = 0;
+    for (int a = 0; a < vertexCount; a++) {
+        const int first = order[a];
+        if (places[first] != -1) { continue; }
+        places[first] = placeCount;
+        if (keys[first] != -INFINITY) {
+            const simd_float3 position = data->vertexData[first].position;
+            for (int b = a + 1; b < vertexCount && keys[order[b]] - keys[first] <= keyTolerance; b++) {
+                const int other = order[b];
+                if (places[other] != -1) { continue; }
+                const simd_float3 offset = simd_abs(data->vertexData[other].position - position);
+                if (simd_reduce_max(offset) <= tolerance) { places[other] = placeCount; }
+            }
+        }
+        placeCount++;
+    }
+
+    // Numbered in src's order, so a welded geometry keeps its generator's vertex order.
+    std::vector<int> renumbered(placeCount, -1);
+    int nextPlace = 0;
+    for (int i = 0; i < vertexCount; i++) {
+        int &place = renumbered[places[i]];
+        if (place == -1) { place = nextPlace++; }
+        places[i] = place;
+    }
+    return placeCount;
+}
+
+// Whether `triangle` indexes only `data`'s vertices.
+static bool isIndexedTriangle(GeometryData *data, TriangleIndices triangle) {
+    const uint32_t vertexCount = (uint32_t)data->vertexCount;
+    return triangle.i0 < vertexCount && triangle.i1 < vertexCount && triangle.i2 < vertexCount;
+}
+
+// Whether `triangle` indexes only `data`'s vertices and has its corners in three places.
+static bool isKeptTriangle(GeometryData *data, const std::vector<int> &places, TriangleIndices triangle) {
+    if (!isIndexedTriangle(data, triangle)) { return false; }
+    const int place0 = places[triangle.i0];
+    const int place1 = places[triangle.i1];
+    const int place2 = places[triangle.i2];
+    return place0 != place1 && place1 != place2 && place0 != place2;
+}
+
+// `triangle`'s normal, as long as twice its area, turned to agree with its corners' normals.
+static simd_float3 orientedFaceNormal(GeometryData *data, TriangleIndices triangle) {
+    const SatinVertex vertex0 = data->vertexData[triangle.i0];
+    const SatinVertex vertex1 = data->vertexData[triangle.i1];
+    const SatinVertex vertex2 = data->vertexData[triangle.i2];
+    simd_float3 normal = simd_cross(vertex1.position - vertex0.position, vertex2.position - vertex0.position);
+    if (simd_dot(normal, vertex0.normal + vertex1.normal + vertex2.normal) < 0.0f) { normal = -normal; }
+    return normal;
+}
+
+// `normal` at unit length, or `fallback` where it has none.
+static simd_float3 unitNormal(simd_float3 normal, simd_float3 fallback) {
+    const float length = simd_length(normal);
+    return (length > 0.0f && std::isfinite(length)) ? normal / length : fallback;
+}
+
+// Whether two vertices in one place draw the same: their normals and texture coordinates match.
+static bool drawsTheSame(SatinVertex first, SatinVertex second) {
+    return simd_reduce_max(simd_abs(first.normal - second.normal)) <= 1e-4f &&
+           simd_reduce_max(simd_abs(first.uv - second.uv)) <= 1e-5f;
+}
+
+void weldGeometryData(GeometryData *dest, GeometryData *src) {
+    *dest = createGeometryData();
+    const int sourceCount = src->vertexCount;
+
+    std::vector<int> places;
+    const int placeCount = placeVertices(src, places);
+
+    // Each place's vertices, in src's order.
+    std::vector<int> placeStart(placeCount + 1, 0);
+    for (int i = 0; i < sourceCount; i++) { placeStart[places[i] + 1]++; }
+    for (int place = 0; place < placeCount; place++) { placeStart[place + 1] += placeStart[place]; }
+    std::vector<int> placeMembers(sourceCount);
+    std::vector<int> nextMember(placeStart.begin(), placeStart.end() - 1);
+    for (int i = 0; i < sourceCount; i++) { placeMembers[nextMember[places[i]]++] = i; }
+
+    // Each vertex stands for itself, or for the first vertex in its place that draws the same.
+    std::vector<int> standsFor(sourceCount, -1);
+    for (int place = 0; place < placeCount; place++) {
+        for (int member = placeStart[place]; member < placeStart[place + 1]; member++) {
+            const int vertex = placeMembers[member];
+            standsFor[vertex] = vertex;
+            for (int earlier = placeStart[place]; earlier < member; earlier++) {
+                const int candidate = placeMembers[earlier];
+                if (standsFor[candidate] == candidate &&
+                    drawsTheSame(src->vertexData[candidate], src->vertexData[vertex])) {
+                    standsFor[vertex] = candidate;
+                    break;
+                }
+            }
+        }
+    }
+
+    std::vector<TriangleIndices> triangles;
+    triangles.reserve(src->indexCount);
+    for (int i = 0; i < src->indexCount; i++) {
+        const TriangleIndices triangle = src->indexData[i];
+        if (!isKeptTriangle(src, places, triangle)) { continue; }
+        triangles.push_back(TriangleIndices {
+            (uint32_t)standsFor[triangle.i0], (uint32_t)standsFor[triangle.i1], (uint32_t)standsFor[triangle.i2] });
+    }
+    if (triangles.empty()) { return; }
+
+    // The vertices the kept triangles use, numbered in src's order.
+    std::vector<int> compacted(sourceCount, -1);
+    for (const TriangleIndices &triangle : triangles) {
+        compacted[triangle.i0] = 0;
+        compacted[triangle.i1] = 0;
+        compacted[triangle.i2] = 0;
+    }
+    int vertexCount = 0;
+    for (int i = 0; i < sourceCount; i++) {
+        if (compacted[i] == 0) { compacted[i] = vertexCount++; }
+    }
+
+    SatinVertex *vertices = (SatinVertex *)malloc(vertexCount * sizeof(SatinVertex));
+    for (int i = 0; i < sourceCount; i++) {
+        if (compacted[i] >= 0) { vertices[compacted[i]] = src->vertexData[i]; }
+    }
+
+    const int triangleCount = (int)triangles.size();
+    TriangleIndices *indices = (TriangleIndices *)malloc(triangleCount * sizeof(TriangleIndices));
+    for (int i = 0; i < triangleCount; i++) {
+        const TriangleIndices triangle = triangles[i];
+        indices[i] = TriangleIndices {
+            (uint32_t)compacted[triangle.i0], (uint32_t)compacted[triangle.i1], (uint32_t)compacted[triangle.i2] };
+    }
+
+    dest->vertexCount = vertexCount;
+    dest->vertexData = vertices;
+    dest->indexCount = triangleCount;
+    dest->indexData = indices;
+}
+
+void flattenGeometryData(GeometryData *dest, GeometryData *src) {
+    *dest = createGeometryData();
+
+    int triangleCount = 0;
+    for (int i = 0; i < src->indexCount; i++) {
+        if (isIndexedTriangle(src, src->indexData[i])) { triangleCount++; }
+    }
+    if (triangleCount == 0) { return; }
+
+    SatinVertex *vertices = (SatinVertex *)malloc(triangleCount * 3 * sizeof(SatinVertex));
+    TriangleIndices *indices = (TriangleIndices *)malloc(triangleCount * sizeof(TriangleIndices));
+    uint32_t vertexIndex = 0;
+    int triangleIndex = 0;
+    for (int i = 0; i < src->indexCount; i++) {
+        const TriangleIndices triangle = src->indexData[i];
+        if (!isIndexedTriangle(src, triangle)) { continue; }
+        const SatinVertex vertex0 = src->vertexData[triangle.i0];
+        const SatinVertex vertex1 = src->vertexData[triangle.i1];
+        const SatinVertex vertex2 = src->vertexData[triangle.i2];
+        const simd_float3 normal = unitNormal(orientedFaceNormal(src, triangle), vertex0.normal);
+        vertices[vertexIndex] = (SatinVertex) { .position = vertex0.position, .normal = normal, .uv = vertex0.uv };
+        vertices[vertexIndex + 1] = (SatinVertex) { .position = vertex1.position, .normal = normal, .uv = vertex1.uv };
+        vertices[vertexIndex + 2] = (SatinVertex) { .position = vertex2.position, .normal = normal, .uv = vertex2.uv };
+        indices[triangleIndex++] = TriangleIndices { vertexIndex, vertexIndex + 1, vertexIndex + 2 };
+        vertexIndex += 3;
+    }
+
+    dest->vertexCount = (int)vertexIndex;
+    dest->vertexData = vertices;
+    dest->indexCount = triangleCount;
+    dest->indexData = indices;
+}
+
+void smoothNormalsAtCoincidentVerticesOfGeometryData(GeometryData *data) {
+    std::vector<int> places;
+    const int placeCount = placeVertices(data, places);
+    std::vector<simd_float3> normals(placeCount, simd_make_float3(0.0f));
+    for (int i = 0; i < data->vertexCount; i++) {
+        const simd_float3 normal = data->vertexData[i].normal;
+        if (std::isfinite(simd_reduce_add(normal))) { normals[places[i]] += normal; }
+    }
+    for (int i = 0; i < data->vertexCount; i++) {
+        data->vertexData[i].normal = unitNormal(normals[places[i]], data->vertexData[i].normal);
+    }
 }

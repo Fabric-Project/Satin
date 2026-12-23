@@ -14,6 +14,17 @@ open class SatinGeometry: Geometry {
 
     public var _updateData: Bool = true
 
+    /// Every triangle its own three corners, with its face normal and the generator's texture
+    /// coordinates, so it shades faceted; off, triangles share the generator's vertices. Changing it
+    /// regenerates, like any of the generator's parameters.
+    public var flatFaces: Bool = false {
+        didSet {
+            if oldValue != flatFaces {
+                _updateData = true
+            }
+        }
+    }
+
     public init(context: Context) {
         super.init(context: context)
         updateGeometryData()
@@ -25,7 +36,15 @@ open class SatinGeometry: Geometry {
 
     open func updateData() {
         freeGeometryData(&geometryData)
-        setFrom(geometryData: generateGeometryData())
+        var generated = generateGeometryData()
+        guard flatFaces, generated.indexCount > 0 else {
+            setFrom(geometryData: generated)
+            return
+        }
+        var flattened = createGeometryData()
+        flattenGeometryData(&flattened, &generated)
+        freeGeometryData(&generated)
+        setFrom(geometryData: flattened)
     }
 
     override open func update() {

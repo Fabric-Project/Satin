@@ -81,6 +81,12 @@ public final class ExtrudedTextGeometry: TesselatedTextGeometry {
 
             copyGeometryData(&bData, &cData)
             reverseFacesOfGeometryData(&bData)
+            // The back faces the other way, so its texture is mirrored to read the right way round from behind.
+            if let backVertices = bData.vertexData {
+                for vertex in 0 ..< Int(bData.vertexCount) {
+                    backVertices[vertex].uv.x = 1 - backVertices[vertex].uv.x
+                }
+            }
             geometryReverseCache[cacheKey] = bData
 
             var (contourPoints, contourLengths) = contourBuffers(glyphPaths)

@@ -457,7 +457,11 @@ public class TesselatedTextGeometry: SatinGeometry {
             faceMoment += area * simd_make_float2(first + second + third) / 3
         }
 
-        pieceRecords.append(TesselatedTextPieceRecord(character: character, vertices: vertices, faceArea: faceArea,
+        // Flat faces give each triangle, in order, its own three vertices, so a glyph's are three
+        // per triangle it has.
+        let drawnVertices = flatFaces ? triangles.lowerBound * 3 ..< triangles.upperBound * 3 : vertices
+        guard !drawnVertices.isEmpty else { return }
+        pieceRecords.append(TesselatedTextPieceRecord(character: character, vertices: drawnVertices, faceArea: faceArea,
                                                       faceMoment: faceMoment, bounds: bounds))
     }
 

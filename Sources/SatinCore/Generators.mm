@@ -25,6 +25,109 @@
 extern "C" {
 #endif
 
+// Generated geometry follows the plane's texture layout: seen from the side its normals face, u runs
+// to the right and v down, so v is 0 at the top, as an image's first row is.
+
+// `data` without its duplicate vertices, as weldGeometryData makes it, freeing `data`. Data whose
+// triangles all have no area, as a shape of size zero's do, comes back as it was. Generators that
+// make no duplicates and no triangles without area, as a plane or a box, skip it, as it would cost a
+// sort of every vertex each time they regenerate and change nothing.
+static GeometryData indexed(GeometryData data) {
+    GeometryData welded;
+    weldGeometryData(&welded, &data);
+    if (welded.indexCount == 0) {
+        freeGeometryData(&welded);
+        return data;
+    }
+    freeGeometryData(&data);
+    return welded;
+}
+
+// Splits the vertices where a texture coordinate that wraps, running 0 to 1 around a shape, meets
+// itself, so no triangle there stretches back across the whole texture. `axis` is 0 for u and 1 for
+// v. A triangle across the seam has its corners below a half moved up by one, and a corner on the
+// seam takes the side of its triangle's other corners. With `poles`, a corner at v 0 or 1, where u
+// has no meaning, takes the average u of its triangle's other corners.
+static void splitTextureSeam(GeometryData *data, int axis, bool poles) {
+    const int sourceCount = data->vertexCount;
+    std::vector<SatinVertex> vertices(data->vertexData, data->vertexData + sourceCount);
+    // For each source vertex, its copy at a coordinate one higher, at 0 and at 1.
+    std::vector<int> raised(sourceCount, -1);
+    std::vector<int> atZero(sourceCount, -1);
+    std::vector<int> atOne(sourceCount, -1);
+    // Loose enough for a corner a rotation has moved a rounding error off the seam or pole, and
+    // tight enough to miss the next row at any resolution a generator offers.
+    const float edgeTolerance = 1e-4f;
+    const float poleTolerance = 1e-3f;
+
+    auto isPole = [&](uint32_t vertex) {
+        const float v = vertices[vertex].uv.y;
+        return poles && (v <= poleTolerance || v >= 1.0f - poleTolerance);
+    };
+
+    auto copyOf = [&](uint32_t vertex, std::vector<int> &copies, float coordinate) -> uint32_t {
+        if (copies[vertex] == -1) {
+            SatinVertex copy = vertices[vertex];
+            copy.uv[axis] = coordinate;
+            copies[vertex] = (int)vertices.size();
+            vertices.push_back(copy);
+        }
+        return (uint32_t)copies[vertex];
+    };
+
+    for (int t = 0; t < data->indexCount; t++) {
+        TriangleIndices &triangle = data->indexData[t];
+        uint32_t *corners[3] = { &triangle.i0, &triangle.i1, &triangle.i2 };
+
+        float lowest = INFINITY;
+        float highest = -INFINITY;
+        float sum = 0.0f;
+        int inside = 0;
+        for (uint32_t *corner : corners) {
+            if (isPole(*corner)) { continue; }
+            const float coordinate = vertices[*corner].uv[axis];
+            if (coordinate <= edgeTolerance || coordinate >= 1.0f - edgeTolerance) { continue; }
+            lowest = std::min(lowest, coordinate);
+            highest = std::max(highest, coordinate);
+            sum += coordinate;
+            inside++;
+        }
+
+        if (inside > 0) {
+            const bool across = highest - lowest > 0.5f;
+            const bool upperSide = across || sum / (float)inside >= 0.5f;
+            for (uint32_t *corner : corners) {
+                const uint32_t vertex = *corner;
+                if (isPole(vertex)) { continue; }
+                const float coordinate = vertices[vertex].uv[axis];
+                if (coordinate <= edgeTolerance) {
+                    if (upperSide) { *corner = copyOf(vertex, atOne, 1.0f); }
+                } else if (coordinate >= 1.0f - edgeTolerance) {
+                    if (!upperSide) { *corner = copyOf(vertex, atZero, 0.0f); }
+                } else if (across && coordinate < 0.5f) {
+                    *corner = copyOf(vertex, raised, coordinate + 1.0f);
+                }
+            }
+        }
+
+        for (int c = 0; c < 3; c++) {
+            if (!isPole(*corners[c])) { continue; }
+            const SatinVertex pole = vertices[*corners[c]];
+            const SatinVertex first = vertices[*corners[(c + 1) % 3]];
+            const SatinVertex second = vertices[*corners[(c + 2) % 3]];
+            SatinVertex spread = pole;
+            spread.uv.x = (first.uv.x + second.uv.x) * 0.5f;
+            *corners[c] = (uint32_t)vertices.size();
+            vertices.push_back(spread);
+        }
+    }
+
+    free(data->vertexData);
+    data->vertexCount = (int)vertices.size();
+    data->vertexData = (SatinVertex *)malloc(vertices.size() * sizeof(SatinVertex));
+    std::copy(vertices.begin(), vertices.end(), data->vertexData);
+}
+
 GeometryData generateLineGeometryData() {
     const int vertices = 4;
     const int triangles = 2;
@@ -118,7 +221,7 @@ GeometryData generateBoxGeometryData(
     for (int y = 0; y <= resHeight; y++) {
         const float fy = (float)y;
         const float yPos = -halfHeight + fy * heightInc;
-        uv.y = fy / resHeightf;
+        uv.y = 1.0 - fy / resHeightf;
 
         for (int x = 0; x <= resWidth; x++) {
             const float fx = (float)x;
@@ -169,7 +272,7 @@ GeometryData generateBoxGeometryData(
     for (int z = 0; z <= resDepth; z++) {
         const float fz = (float)z;
         const float zPos = fz * depthInc;
-        uv.y = fz / resDepthf;
+        uv.y = 1.0 - fz / resDepthf;
 
         for (int x = 0; x <= resWidth; x++) {
             const float fx = (float)x;
@@ -220,7 +323,7 @@ GeometryData generateBoxGeometryData(
     for (int y = 0; y <= resHeight; y++) {
         const float fy = (float)y;
         const float yPos = -halfHeight + fy * heightInc;
-        uv.y = fy / resHeightf;
+        uv.y = 1.0 - fy / resHeightf;
 
         for (int z = 0; z <= resDepth; z++) {
             const float fz = (float)z;
@@ -304,7 +407,7 @@ GeometryData generateCylinderWallGeometryData(
             vtx[vertexIndex++] =
                 (SatinVertex) { .position = simd_make_float3(radius * x, y, radius * z),
                                 .normal = simd_normalize(simd_make_float3(x, 0.0, z)),
-                                .uv = simd_make_float2(af / angularf, vf / verticalf) };
+                                .uv = simd_make_float2(1.0 - af / angularf, 1.0 - vf / verticalf) };
 
             if (v != vertical && a != angular) {
                 const uint32_t index = a + v * perLoop;
@@ -403,7 +506,7 @@ GeometryData generateCapsuleGeometryData(
             vtx[vertexIndex++] = (SatinVertex) {
                 .position = position,
                 .normal = normal,
-                .uv = simd_make_float2(pf / phif, remap(y, 0.0, radius, vPerCap + vPerCyl, 1.0))
+                .uv = simd_make_float2(1.0 - pf / phif, 1.0 - remap(y, 0.0, 1.0, vPerCap + vPerCyl, 1.0))
             };
 
             if (p != phi && t != theta) {
@@ -455,7 +558,7 @@ GeometryData generateCapsuleGeometryData(
             vtx[vertexIndex++] = (SatinVertex) {
                 .position = position,
                 .normal = normal,
-                .uv = simd_make_float2(pf / phif, remap(y, -radius, 0, 0.0, vPerCap))
+                .uv = simd_make_float2(1.0 - pf / phif, 1.0 - remap(y, -1.0, 0.0, 0.0, vPerCap))
             };
 
             if (p != phi && t != theta) {
@@ -503,7 +606,7 @@ GeometryData generateCapsuleGeometryData(
                 .position = position,
                 .normal = normal,
                 .uv =
-                    simd_make_float2(pf / phif, remap(sf, 0.0, slicesf, vPerCap, vPerCap + vPerCyl))
+                    simd_make_float2(1.0 - pf / phif, 1.0 - remap(sf, 0.0, slicesf, vPerCap, vPerCap + vPerCyl))
             };
 
             if (s != slices && p != phi) {
@@ -520,9 +623,9 @@ GeometryData generateCapsuleGeometryData(
         }
     }
 
-    return (GeometryData) {
+    return indexed((GeometryData) {
         .vertexCount = vertices, .vertexData = vtx, .indexCount = triangles, .indexData = ind
-    };
+    });
 }
 
 GeometryData generateConeGeometryData(
@@ -593,7 +696,7 @@ GeometryData generateConeGeometryData(
             vtx[vertexIndex++] =
                 (SatinVertex) { .position = simd_make_float3(x, y, z),
                                 .normal = simd_normalize(normal),
-                                .uv = simd_make_float2(af / angularf, 1.0 - vf / verticalf) };
+                                .uv = simd_make_float2(1.0 - af / angularf, 1.0 - vf / verticalf) };
 
             if (v != vertical && a != angular) {
                 const uint32_t index = a + v * perLoop;
@@ -637,9 +740,9 @@ GeometryData generateConeGeometryData(
         }
     }
 
-    return (GeometryData) {
+    return indexed((GeometryData) {
         .vertexCount = vertices, .vertexData = vtx, .indexCount = triangles, .indexData = ind
-    };
+    });
 }
 
 GeometryData generateCylinderGeometryData(
@@ -692,8 +795,8 @@ GeometryData generateCylinderGeometryData(
                 vtx[vertexIndex++] = (SatinVertex) {
                     .position = simd_make_float3(x, direction * height * 0.5, y),
                     .normal = simd_make_float3(0.0, direction, 0.0),
-                    .uv = flip ? simd_make_float2(af / angularf, rf / radialf)
-                               : simd_make_float2(af / angularf, 1.0 - rf / radialf)
+                    .uv = flip ? simd_make_float2(1.0 - af / angularf, rf / radialf)
+                               : simd_make_float2(1.0 - af / angularf, 1.0 - rf / radialf)
                 };
 
                 if (r != radial && a != angular) {
@@ -724,7 +827,7 @@ GeometryData generateCylinderGeometryData(
     geometry.vertexCount = vertices;
     geometry.indexCount = triangles;
 
-    return geometry;
+    return indexed(geometry);
 }
 
 GeometryData generateCycloramaGeometryData(
@@ -833,7 +936,7 @@ GeometryData generateCycloramaGeometryData(
                 .position =
                     simd_make_float3(-halfWidth + xf * widthInc, profilePosition.x, profilePosition.y),
                 .normal = simd_make_float3(0.0f, profileNormal.x, profileNormal.y),
-                .uv = simd_make_float2(xf / widthf, v)
+                .uv = simd_make_float2(xf / widthf, 1.0f - v)
             };
 
             if (row != profileRows - 1 && x != widthSegments) {
@@ -932,13 +1035,13 @@ GeometryData generatePlaneGeometryData(
                     position = simd_make_float3(0.0, xP, yP);
                     normal = simd_make_float3(1.0, 0.0, 0.0);
                     uv.x = 1.0 - yuv;
-                    uv.y = xuv;
+                    uv.y = 1.0 - xuv;
                     break;
                 case zy: // points in -x direction
                     position = simd_make_float3(0.0, xP, yP);
                     normal = simd_make_float3(-1.0, 0.0, 0.0);
                     uv.x = yuv;
-                    uv.y = xuv;
+                    uv.y = 1.0 - xuv;
                     flip = true;
                     break;
                 default: break;
@@ -1008,7 +1111,7 @@ GeometryData generateArcGeometryData(
             vtx[vertexIndex++] =
                 (SatinVertex) { .position = simd_make_float3(x, y, 0.0),
                                 .normal = simd_make_float3(0.0, 0.0, 1.0),
-                                .uv = simd_make_float2(rf / radialf, af / angularf) };
+                                .uv = simd_make_float2(rf / radialf, 1.0 - af / angularf) };
 
             if (r != radial && a != angular) {
                 const uint32_t index = a + r * perArc;
@@ -1078,7 +1181,7 @@ GeometryData generateTorusGeometryData(
                 (SatinVertex) { .position = simd_make_float3(x, z, y),
                                 .normal =
                                     simd_normalize(simd_make_float3(normal.x, normal.z, normal.y)),
-                                .uv = simd_make_float2(af / angularf, sf / slicesf) };
+                                .uv = simd_make_float2(af / angularf, 1.0 - sf / slicesf) };
 
             if (s != slices && a != angular) {
                 const uint32_t index = a + s * perLoop;
@@ -1250,7 +1353,7 @@ GeometryData generateUVDiskGeometryData(float innerRadius, float outerRadius) {
                                  .uv = simd_make_float2(
                                      abs(x) < 0.00001 ? 0.0 : x / innerRadius,
                                      abs(y) < 0.00001 ? 0.0 : y / innerRadius),
-                                 .normal = simd_make_float3(0.0, 1.0, 0.0) };
+                                 .normal = simd_make_float3(0.0, 0.0, 1.0) };
     }
 
     ind[0] = (TriangleIndices) { .i0 = 0, .i1 = 1, .i2 = 2 };
@@ -1298,7 +1401,7 @@ GeometryData generateCircleGeometryData(float radius, int angularResolution, int
             const float angle = af * angularInc;
             const float x = rad * cos(angle);
             const float y = rad * sin(angle);
-            const simd_float2 uv = radialUVs ? simd_make_float2(rf / radialf, af / angularf) : simd_make_float2( x / (2.0 * radius) + 0.5, y / (2.0 * radius) + 0.5);
+            const simd_float2 uv = radialUVs ? simd_make_float2(rf / radialf, 1.0 - af / angularf) : simd_make_float2( x / (2.0 * radius) + 0.5, 0.5 - y / (2.0 * radius));
             
             vtx[vertexIndex++] =
                 (SatinVertex) { .position = simd_make_float3(x, y, 0.0),
@@ -1319,9 +1422,9 @@ GeometryData generateCircleGeometryData(float radius, int angularResolution, int
         }
     }
 
-    return (GeometryData) {
+    return indexed((GeometryData) {
         .vertexCount = vertices, .vertexData = vtx, .indexCount = triangles, .indexData = ind
-    };
+    });
 }
 
 GeometryData generateTriangleGeometryData(float size) {
@@ -1336,19 +1439,19 @@ GeometryData generateTriangleGeometryData(float size) {
     vtx[0] =
         (SatinVertex) { .position = simd_make_float3(size * sin(angle), size * cos(angle), 0.0),
                         .normal = simd_make_float3(0.0, 0.0, 1.0),
-                        .uv = simd_make_float2(0.5, 1) };
+                        .uv = simd_make_float2(0.5, 0) };
 
     angle = twoPi / 3.0;
     vtx[1] =
         (SatinVertex) { .position = simd_make_float3(size * sin(angle), size * cos(angle), 0.0),
                         .normal = simd_make_float3(0.0, 0.0, 1.0),
-                        .uv = simd_make_float2(1, 0) };
+                        .uv = simd_make_float2(1, 1) };
 
     angle = 2.0 * twoPi / 3.0;
     vtx[2] =
         (SatinVertex) { .position = simd_make_float3(size * sin(angle), size * cos(angle), 0.0),
                         .normal = simd_make_float3(0.0, 0.0, 1.0),
-                        .uv = simd_make_float2(0, 0) };
+                        .uv = simd_make_float2(0, 1) };
 
     ind[0] = (TriangleIndices) { .i0 = 0, .i1 = 2, .i2 = 1 };
 
@@ -1417,8 +1520,10 @@ generateSphereGeometryData(float radius, int angularResolution, int verticalReso
     for (int layer = 0; layer <= layers; layer++) {
         const float layerf = (float)layer;
         const float thetaAngle = layerf * layerInc;
-        const float cosTheta = cos(thetaAngle);
-        const float sinTheta = sin(thetaAngle);
+        // The last layer is exactly the south pole, so its triangles have no area rather than a
+        // sliver's of rounding error.
+        const float cosTheta = layer == layers ? -1.0f : cos(thetaAngle);
+        const float sinTheta = layer == layers ? 0.0f : sin(thetaAngle);
         const float radiusTimesCosTheta = radius * cosTheta;
         const float radiusTimesSinTheta = radius * sinTheta;
 
@@ -1435,7 +1540,7 @@ generateSphereGeometryData(float radius, int angularResolution, int verticalReso
             vtx[vertexIndex++] =
                 (SatinVertex) { .position = simd_make_float3(x, y, z),
                                 .normal = simd_normalize(simd_make_float3(x, y, z)),
-                                .uv = simd_make_float2(pf / phif, 1.0 - (layerf / layersf)) };
+                                .uv = simd_make_float2(1.0 - pf / phif, layerf / layersf) };
 
             if (p != phi && layer != layers) {
                 const uint32_t index = p + layer * perLoop;
@@ -1451,9 +1556,9 @@ generateSphereGeometryData(float radius, int angularResolution, int verticalReso
         }
     }
 
-    return (GeometryData) {
+    return indexed((GeometryData) {
         .vertexCount = vertices, .vertexData = vtx, .indexCount = triangles, .indexData = ind
-    };
+    });
 }
 
 GeometryData generateIcoSphereGeometryData(float radius, int res) {
@@ -1569,9 +1674,11 @@ GeometryData generateIcoSphereGeometryData(float radius, int res) {
         vtx[i].uv = simd_make_float2((atan2(n.x, n.z) + M_PI) / (2.0 * M_PI), acos(n.y) / M_PI);
     }
 
-    return (GeometryData) {
+    GeometryData data = (GeometryData) {
         .vertexCount = vertices, .vertexData = vtx, .indexCount = triangles, .indexData = ind
     };
+    splitTextureSeam(&data, 0, true);
+    return indexed(data);
 }
 
 // Referenced from: https://prideout.net/blog/octasphere/
@@ -1689,7 +1796,8 @@ GeometryData generateOctaSphereGeometryData(float radius, int res) {
             simd_make_float2((atan2(n.x, n.z) + M_PI) / (2.0 * M_PI), acos(n.y) / M_PI);
     }
 
-    return geoData;
+    splitTextureSeam(&geoData, 0, true);
+    return indexed(geoData);
 }
 
 GeometryData
@@ -1743,12 +1851,15 @@ generateSquircleGeometryData(float size, float p, int angularResolution, int rad
         }
     }
 
-    return (GeometryData) {
+    return indexed((GeometryData) {
         .vertexCount = vertices, .vertexData = vtx, .indexCount = triangles, .indexData = ind
-    };
+    });
 }
 
-GeometryData generateRoundedRectGeometryData(
+// The rounded rect as rings of `perLoop` vertices from its centre out, which
+// generateExtrudedRoundedRectGeometryData reads its outer ring from. Radial texture coordinates wrap
+// without a seam.
+static GeometryData buildRoundedRectGeometryData(
     float width,
     float height,
     float radius,
@@ -1817,7 +1928,7 @@ GeometryData generateRoundedRectGeometryData(
                 const float uvy = n;
                 vtx[vertexIndex].uv = simd_make_float2(uvx, uvy);
             } else {
-                vtx[vertexIndex].uv = simd_make_float2( ( n * pos.x + widthHalf) / width, (n * pos.y + heightHalf) / height );
+                vtx[vertexIndex].uv = simd_make_float2( ( n * pos.x + widthHalf) / width, 1.0 - (n * pos.y + heightHalf) / height );
             }
             
             vertexIndex++;
@@ -1841,7 +1952,7 @@ GeometryData generateRoundedRectGeometryData(
                 const float uvy = n;
                 vtx[vertexIndex].uv = simd_make_float2(uvx, uvy);
             } else {
-                vtx[vertexIndex].uv = simd_make_float2( ( n * pos.x + widthHalf) / width, (n * pos.y + heightHalf) / height );
+                vtx[vertexIndex].uv = simd_make_float2( ( n * pos.x + widthHalf) / width, 1.0 - (n * pos.y + heightHalf) / height );
             }
 
             vertexIndex++;
@@ -1863,7 +1974,7 @@ GeometryData generateRoundedRectGeometryData(
                 const float uvy = n;
                 vtx[vertexIndex].uv = simd_make_float2(uvx, uvy);
             } else {
-                vtx[vertexIndex].uv = simd_make_float2( ( n * pos.x + widthHalf) / width, (n * pos.y + heightHalf) / height );
+                vtx[vertexIndex].uv = simd_make_float2( ( n * pos.x + widthHalf) / width, 1.0 - (n * pos.y + heightHalf) / height );
             }
             
             vertexIndex++;
@@ -1887,7 +1998,7 @@ GeometryData generateRoundedRectGeometryData(
                 const float uvy = n;
                 vtx[vertexIndex].uv = simd_make_float2(uvx, uvy);
             } else {
-                vtx[vertexIndex].uv = simd_make_float2( ( n * pos.x + widthHalf) / width, (n * pos.y + heightHalf) / height );
+                vtx[vertexIndex].uv = simd_make_float2( ( n * pos.x + widthHalf) / width, 1.0 - (n * pos.y + heightHalf) / height );
             }
 
             vertexIndex++;
@@ -1909,7 +2020,7 @@ GeometryData generateRoundedRectGeometryData(
                 const float uvy = n;
                 vtx[vertexIndex].uv = simd_make_float2(uvx, uvy);
             } else {
-                vtx[vertexIndex].uv = simd_make_float2( ( n * pos.x + widthHalf) / width, (n * pos.y + heightHalf) / height );
+                vtx[vertexIndex].uv = simd_make_float2( ( n * pos.x + widthHalf) / width, 1.0 - (n * pos.y + heightHalf) / height );
             }
             
             vertexIndex++;
@@ -1933,7 +2044,7 @@ GeometryData generateRoundedRectGeometryData(
                 const float uvy = n;
                 vtx[vertexIndex].uv = simd_make_float2(uvx, uvy);
             } else {
-                vtx[vertexIndex].uv = simd_make_float2( ( n * pos.x + widthHalf) / width, (n * pos.y + heightHalf) / height );
+                vtx[vertexIndex].uv = simd_make_float2( ( n * pos.x + widthHalf) / width, 1.0 - (n * pos.y + heightHalf) / height );
             }
             
             vertexIndex++;
@@ -1955,7 +2066,7 @@ GeometryData generateRoundedRectGeometryData(
                 const float uvy = n;
                 vtx[vertexIndex].uv = simd_make_float2(uvx, uvy);
             } else {
-                vtx[vertexIndex].uv = simd_make_float2( ( n * pos.x + widthHalf) / width, (n * pos.y + heightHalf) / height );
+                vtx[vertexIndex].uv = simd_make_float2( ( n * pos.x + widthHalf) / width, 1.0 - (n * pos.y + heightHalf) / height );
             }
             
             vertexIndex++;
@@ -1979,7 +2090,7 @@ GeometryData generateRoundedRectGeometryData(
                 const float uvy = n;
                 vtx[vertexIndex].uv = simd_make_float2(uvx, uvy);
             } else {
-                vtx[vertexIndex].uv = simd_make_float2( ( n * pos.x + widthHalf) / width, (n * pos.y + heightHalf) / height );
+                vtx[vertexIndex].uv = simd_make_float2( ( n * pos.x + widthHalf) / width, 1.0 - (n * pos.y + heightHalf) / height );
             }
             
             vertexIndex++;
@@ -2007,6 +2118,21 @@ GeometryData generateRoundedRectGeometryData(
     };
 }
 
+GeometryData generateRoundedRectGeometryData(
+    float width,
+    float height,
+    float radius,
+    int angularResolution,
+    int edgeXResolution,
+    int edgeYResolution,
+    int radialResolution,
+    bool radialUVs) {
+    GeometryData data = buildRoundedRectGeometryData(
+        width, height, radius, angularResolution, edgeXResolution, edgeYResolution, radialResolution, radialUVs);
+    if (radialUVs) { splitTextureSeam(&data, 0, false); }
+    return indexed(data);
+}
+
 GeometryData generateExtrudedRoundedRectGeometryData(
     float width,
     float height,
@@ -2018,7 +2144,7 @@ GeometryData generateExtrudedRoundedRectGeometryData(
     int edgeZResolution,
     int radialResolution,
     bool radialUVs) {
-    GeometryData faceData = generateRoundedRectGeometryData(
+    GeometryData faceData = buildRoundedRectGeometryData(
         width,
         height,
         radius,
@@ -2027,6 +2153,8 @@ GeometryData generateExtrudedRoundedRectGeometryData(
         edgeYResolution,
         radialResolution,
         radialUVs);
+    // Copies for the seam go after the rings, so the outer ring read below keeps its place.
+    if (radialUVs) { splitTextureSeam(&faceData, 0, false); }
 
     GeometryData result = createGeometryData();
 
@@ -2064,9 +2192,10 @@ GeometryData generateExtrudedRoundedRectGeometryData(
         int currLoop = j * perLoop;
         int nextLoop = (j + 1) * perLoop;
         for (int i = 0; i < perLoop; i++) {
-            float uvy = (float)i / (float)perLoop;
+            // Seen from outside, the outline runs up the +x side, so v counts down it.
+            float uvy = 1.0 - (float)i / (float)perLoop;
             edgeData.vertexData[i].uv = simd_make_float2(uvx, uvy);
-            edgeData.vertexData[i].position.z -= z;
+            edgeData.vertexData[i].position.z = depthHalf - z;
 
             int prev = i - 1;
             prev = prev < 0 ? (perLoop - 1) : prev;
@@ -2099,15 +2228,21 @@ GeometryData generateExtrudedRoundedRectGeometryData(
         combineGeometryData(&extrudeData, &edgeData);
     }
 
+    // The sides' v runs around the outline, wrapping where its last quad meets its first.
+    splitTextureSeam(&extrudeData, 1, false);
     combineGeometryData(&result, &extrudeData);
+    // The back faces the other way, so its texture is mirrored to read the right way round from behind.
     reverseFacesOfGeometryData(&faceData);
+    for (int i = 0; i < faceData.vertexCount; i++) {
+        faceData.vertexData[i].uv.x = 1.0 - faceData.vertexData[i].uv.x;
+    }
     combineAndOffsetGeometryData(&result, &faceData, simd_make_float3(0.0, 0.0, -depthHalf));
 
     freeGeometryData(&edgeData);
     freeGeometryData(&extrudeData);
     freeGeometryData(&faceData);
 
-    return result;
+    return indexed(result);
 }
 
 GeometryData generateTubeGeometryData(
@@ -2153,7 +2288,7 @@ GeometryData generateTubeGeometryData(
             vtx[vertexIndex++] =
                 (SatinVertex) { .position = simd_make_float3(radius * x, y, radius * z),
                                 .normal = simd_normalize(simd_make_float3(x, 0.0, z)),
-                                .uv = simd_make_float2(af / angularf, vf / verticalf) };
+                                .uv = simd_make_float2(1.0 - af / angularf, 1.0 - vf / verticalf) };
 
             if (v != vertical && a != angular) {
                 const uint32_t index = a + v * perLoop;
@@ -2339,6 +2474,56 @@ void connectPatchCorners(
     tris[1] = (TriangleIndices) { .i0 = i0, .i1 = i2, .i2 = i3 };
     addTrianglesToGeometryData(dst, tris, triangles);
     free(tris);
+}
+
+// Gives each triangle the texture coordinates of the box face its normal is closest to, laid out as
+// generateBoxGeometryData lays out that face over a box of this size centred on the origin. A vertex
+// on triangles of several faces is copied, one per face.
+static void projectBoxTextureCoordinates(GeometryData *data, float width, float height, float depth) {
+    const int sourceCount = data->vertexCount;
+    std::vector<SatinVertex> vertices(data->vertexData, data->vertexData + sourceCount);
+    std::vector<int> copies(sourceCount * 6, -1);
+
+    for (int t = 0; t < data->indexCount; t++) {
+        TriangleIndices &triangle = data->indexData[t];
+        const simd_float3 position0 = vertices[triangle.i0].position;
+        const simd_float3 normal = simd_cross(
+            vertices[triangle.i1].position - position0, vertices[triangle.i2].position - position0);
+        const simd_float3 magnitude = simd_abs(normal);
+        // 0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z
+        int face = magnitude.x >= magnitude.y && magnitude.x >= magnitude.z ? (normal.x >= 0.0f ? 0 : 1)
+                   : magnitude.y >= magnitude.z                             ? (normal.y >= 0.0f ? 2 : 3)
+                                                                            : (normal.z >= 0.0f ? 4 : 5);
+
+        uint32_t *corners[3] = { &triangle.i0, &triangle.i1, &triangle.i2 };
+        for (uint32_t *corner : corners) {
+            int &copy = copies[*corner * 6 + face];
+            if (copy == -1) {
+                SatinVertex vertex = vertices[*corner];
+                const simd_float3 p = vertex.position;
+                const float fromLeft = (p.x + width * 0.5f) / width;
+                const float fromTop = (height * 0.5f - p.y) / height;
+                const float fromBack = (p.z + depth * 0.5f) / depth;
+                switch (face) {
+                    case 0: vertex.uv = simd_make_float2(1.0f - fromBack, fromTop); break;
+                    case 1: vertex.uv = simd_make_float2(fromBack, fromTop); break;
+                    case 2: vertex.uv = simd_make_float2(fromLeft, fromBack); break;
+                    case 3: vertex.uv = simd_make_float2(fromLeft, 1.0f - fromBack); break;
+                    case 4: vertex.uv = simd_make_float2(fromLeft, fromTop); break;
+                    default: vertex.uv = simd_make_float2(1.0f - fromLeft, fromTop); break;
+                }
+                copy = (int)vertices.size();
+                vertices.push_back(vertex);
+            }
+            *corner = (uint32_t)copy;
+        }
+    }
+
+    // Only the copies are used now; the welder drops the originals.
+    free(data->vertexData);
+    data->vertexCount = (int)vertices.size();
+    data->vertexData = (SatinVertex *)malloc(vertices.size() * sizeof(SatinVertex));
+    std::copy(vertices.begin(), vertices.end(), data->vertexData);
 }
 
 GeometryData
@@ -2631,7 +2816,8 @@ generateRoundedBoxGeometryData(float width, float height, float depth, float rad
         PatchCornerRight);
 
     computeNormalsOfGeometryData(&geoData);
-    return geoData;
+    projectBoxTextureCoordinates(&geoData, width, height, depth);
+    return indexed(geoData);
 }
 
 // MARK: - Stroke

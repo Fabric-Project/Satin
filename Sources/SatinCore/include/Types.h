@@ -200,6 +200,21 @@ void transformGeometryData(GeometryData *data, simd_float4x4 transform);
 void deindexGeometryData(GeometryData *dest, GeometryData *src);
 void unrollGeometryData(GeometryData *dest, GeometryData *src);
 
+// Both read src's indexed triangles and fill dest, which they overwrite, with new indexed data the
+// caller frees; triangles with an index past src's vertices are dropped.
+// weld: src without its duplicate vertices. Vertices within 1e-5 of src's largest extent on every
+// axis are in one place, and those in one place with matching normals and texture coordinates are
+// one vertex, so nothing draws differently. Triangles with two corners in one place, which have no
+// area, are dropped, and so are vertices no kept triangle uses. The rest keep src's order.
+void weldGeometryData(GeometryData *dest, GeometryData *src);
+// flatten: every triangle, in src's order, its own three vertices, with its corners' texture
+// coordinates and its face normal, turned to agree with its corners' normals so it faces out however
+// src is wound. Triangle i's corners are vertices 3i to 3i + 2.
+void flattenGeometryData(GeometryData *dest, GeometryData *src);
+// Gives vertices in one place, as weld finds them, the average of their normals, so a surface whose
+// normals were computed from its triangles shades smoothly across its seams.
+void smoothNormalsAtCoincidentVerticesOfGeometryData(GeometryData *data);
+
 void combineGeometryDataAndTriangleFaceMap(
     GeometryData *destGeo, GeometryData *srcGeo, TriangleFaceMap *destMap, TriangleFaceMap *srcMap);
 
