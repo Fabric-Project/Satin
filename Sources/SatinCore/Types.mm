@@ -7,10 +7,10 @@
 
 #include <malloc/_malloc.h>
 #include <string.h>
-#include <algorithm>
 #include <cmath>
 #include <vector>
 
+#include "Bounds.h"
 #include "Geometry.h"
 #include "Types.h"
 #include <Accelerate/Accelerate.h>
@@ -640,67 +640,78 @@ static bool isFinitePosition(simd_float3 position) {
     return std::isfinite(position.x) && std::isfinite(position.y) && std::isfinite(position.z);
 }
 
-// Puts each vertex's place in `places`, numbered in order of first appearance, and returns how many
-// places there are. A vertex within the tolerance of a place's first vertex on every axis is that
-// place; a vertex with a position that isn't finite is a place of its own.
-static int placeVertices(GeometryData *data, std::vector<int> &places) {
-    const int vertexCount = data->vertexCount;
-    places.assign(vertexCount, -1);
-    if (vertexCount == 0) { return 0; }
+// Tells which place a position is in. A position within the tolerance of a place's first position on
+// every axis is in that place, the earliest where there are several; one that isn't finite is a place
+// of its own. Places are numbered in the order they are found, and kept in a hash table of grid cells.
+struct PlaceFinder {
+    simd_float3 origin;
+    float tolerance;
+    float cellSize;
+    std::vector<int> newestInBucket;    // each bucket's newest place, or -1
+    std::vector<int> nextInBucket;      // each place's next older place in its bucket, or -1
+    std::vector<simd_float3> positions; // each place's first position
 
-    bool hasBounds = false;
-    simd_float3 lower = simd_make_float3(0.0f);
-    simd_float3 upper = simd_make_float3(0.0f);
-    for (int i = 0; i < vertexCount; i++) {
-        const simd_float3 position = data->vertexData[i].position;
-        if (!isFinitePosition(position)) { continue; }
-        lower = hasBounds ? simd_min(lower, position) : position;
-        upper = hasBounds ? simd_max(upper, position) : position;
-        hasBounds = true;
+    PlaceFinder(GeometryData *data) {
+        Bounds bounds = createBounds();
+        for (int i = 0; i < data->vertexCount; i++) {
+            const simd_float3 position = data->vertexData[i].position;
+            if (isFinitePosition(position)) { bounds = expandBounds(bounds, position); }
+        }
+        tolerance = simd_max(simd_reduce_max(bounds.max - bounds.min), 0.0f) * 1e-5f;
+        cellSize = tolerance > 0.0f ? tolerance * 16.0f : 1.0f;
+        // Set back from the bounds, so that their sides aren't on the edge of a cell.
+        origin = bounds.min - cellSize * 0.37f;
+
+        size_t bucketCount = 1;
+        while (bucketCount < (size_t)data->vertexCount) { bucketCount *= 2; }
+        newestInBucket.assign(bucketCount, -1);
+        nextInBucket.reserve(data->vertexCount);
+        positions.reserve(data->vertexCount);
     }
-    const float tolerance = simd_reduce_max(upper - lower) * 1e-5f;
 
-    // Sorted along a direction no generator's grid lines up with, so few vertices share a key. Two
-    // vertices within the tolerance on every axis have keys within `keyTolerance` of each other.
-    const simd_float3 direction = simd_make_float3(0.7548777f, 0.5698403f, 0.3247180f);
-    const float keyTolerance = tolerance * (direction.x + direction.y + direction.z);
-    std::vector<float> keys(vertexCount);
-    std::vector<int> order(vertexCount);
-    for (int i = 0; i < vertexCount; i++) {
-        const simd_float3 position = data->vertexData[i].position;
-        // Not finite: first in the order, and never within a window.
-        keys[i] = isFinitePosition(position) ? simd_dot(position, direction) : -INFINITY;
-        order[i] = i;
+    simd_int3 cellOf(simd_float3 position) const {
+        return simd_int(simd::floor((position - origin) / cellSize));
     }
-    std::sort(order.begin(), order.end(), [&keys](int a, int b) { return keys[a] < keys[b]; });
 
-    int placeCount = 0;
-    for (int a = 0; a < vertexCount; a++) {
-        const int first = order[a];
-        if (places[first] != -1) { continue; }
-        places[first] = placeCount;
-        if (keys[first] != -INFINITY) {
-            const simd_float3 position = data->vertexData[first].position;
-            for (int b = a + 1; b < vertexCount && keys[order[b]] - keys[first] <= keyTolerance; b++) {
-                const int other = order[b];
-                if (places[other] != -1) { continue; }
-                const simd_float3 offset = simd_abs(data->vertexData[other].position - position);
-                if (simd_reduce_max(offset) <= tolerance) { places[other] = placeCount; }
+    size_t bucketOf(simd_int3 cell) const {
+        uint32_t hash = (uint32_t)cell.x * 73856093u ^ (uint32_t)cell.y * 19349663u ^ (uint32_t)cell.z * 83492791u;
+        hash = (hash ^ (hash >> 16)) * 0x45d9f3bu;
+        return (hash ^ (hash >> 16)) & (newestInBucket.size() - 1);
+    }
+
+    int placeOf(simd_float3 position) {
+        const int newPlace = (int)positions.size();
+        if (!isFinitePosition(position)) {
+            positions.push_back(position);
+            nextInBucket.push_back(-1);
+            return newPlace;
+        }
+
+        // The cells within the tolerance, and some room for rounding: nearly always just one.
+        const simd_int3 first = cellOf(position - tolerance * 1.1f);
+        const simd_int3 last = cellOf(position + tolerance * 1.1f);
+        int found = newPlace;
+        for (int z = first.z; z <= last.z; z++) {
+            for (int y = first.y; y <= last.y; y++) {
+                for (int x = first.x; x <= last.x; x++) {
+                    int place = newestInBucket[bucketOf(simd_make_int3(x, y, z))];
+                    for (; place != -1; place = nextInBucket[place]) {
+                        const simd_float3 offset = simd_abs(positions[place] - position);
+                        if (place < found && simd_reduce_max(offset) <= tolerance) { found = place; }
+                    }
+                }
             }
         }
-        placeCount++;
-    }
 
-    // Numbered in src's order, so a welded geometry keeps its generator's vertex order.
-    std::vector<int> renumbered(placeCount, -1);
-    int nextPlace = 0;
-    for (int i = 0; i < vertexCount; i++) {
-        int &place = renumbered[places[i]];
-        if (place == -1) { place = nextPlace++; }
-        places[i] = place;
+        if (found == newPlace) {
+            int &newest = newestInBucket[bucketOf(cellOf(position))];
+            positions.push_back(position);
+            nextInBucket.push_back(newest);
+            newest = newPlace;
+        }
+        return found;
     }
-    return placeCount;
-}
+};
 
 // Whether `triangle` indexes only `data`'s vertices.
 static bool isIndexedTriangle(GeometryData *data, TriangleIndices triangle) {
@@ -743,31 +754,24 @@ void weldGeometryData(GeometryData *dest, GeometryData *src) {
     *dest = createGeometryData();
     const int sourceCount = src->vertexCount;
 
-    std::vector<int> places;
-    const int placeCount = placeVertices(src, places);
-
-    // Each place's vertices, in src's order.
-    std::vector<int> placeStart(placeCount + 1, 0);
-    for (int i = 0; i < sourceCount; i++) { placeStart[places[i] + 1]++; }
-    for (int place = 0; place < placeCount; place++) { placeStart[place + 1] += placeStart[place]; }
-    std::vector<int> placeMembers(sourceCount);
-    std::vector<int> nextMember(placeStart.begin(), placeStart.end() - 1);
-    for (int i = 0; i < sourceCount; i++) { placeMembers[nextMember[places[i]]++] = i; }
-
-    // Each vertex stands for itself, or for the first vertex in its place that draws the same.
-    std::vector<int> standsFor(sourceCount, -1);
-    for (int place = 0; place < placeCount; place++) {
-        for (int member = placeStart[place]; member < placeStart[place + 1]; member++) {
-            const int vertex = placeMembers[member];
-            standsFor[vertex] = vertex;
-            for (int earlier = placeStart[place]; earlier < member; earlier++) {
-                const int candidate = placeMembers[earlier];
-                if (standsFor[candidate] == candidate &&
-                    drawsTheSame(src->vertexData[candidate], src->vertexData[vertex])) {
-                    standsFor[vertex] = candidate;
-                    break;
-                }
-            }
+    // Each vertex's place, and the vertex that stands for it: the first in its place that draws the
+    // same, or itself. The vertices that stand for themselves are chained, newest first, by place.
+    PlaceFinder finder(src);
+    std::vector<int> places(sourceCount);
+    std::vector<int> standsFor(sourceCount);
+    std::vector<int> newestInPlace;
+    std::vector<int> nextInPlace(sourceCount, -1);
+    for (int i = 0; i < sourceCount; i++) {
+        const int place = finder.placeOf(src->vertexData[i].position);
+        if (place == (int)newestInPlace.size()) { newestInPlace.push_back(-1); }
+        places[i] = place;
+        standsFor[i] = i;
+        for (int earlier = newestInPlace[place]; earlier != -1; earlier = nextInPlace[earlier]) {
+            if (drawsTheSame(src->vertexData[earlier], src->vertexData[i])) { standsFor[i] = earlier; }
+        }
+        if (standsFor[i] == i) {
+            nextInPlace[i] = newestInPlace[place];
+            newestInPlace[place] = i;
         }
     }
 
@@ -846,12 +850,15 @@ void flattenGeometryData(GeometryData *dest, GeometryData *src) {
 }
 
 void smoothNormalsAtCoincidentVerticesOfGeometryData(GeometryData *data) {
-    std::vector<int> places;
-    const int placeCount = placeVertices(data, places);
-    std::vector<simd_float3> normals(placeCount, simd_make_float3(0.0f));
+    PlaceFinder finder(data);
+    std::vector<int> places(data->vertexCount);
+    std::vector<simd_float3> normals;
     for (int i = 0; i < data->vertexCount; i++) {
-        const simd_float3 normal = data->vertexData[i].normal;
-        if (std::isfinite(simd_reduce_add(normal))) { normals[places[i]] += normal; }
+        const SatinVertex &vertex = data->vertexData[i];
+        const int place = finder.placeOf(vertex.position);
+        if (place == (int)normals.size()) { normals.push_back(simd_make_float3(0.0f)); }
+        if (std::isfinite(simd_reduce_add(vertex.normal))) { normals[place] += vertex.normal; }
+        places[i] = place;
     }
     for (int i = 0; i < data->vertexCount; i++) {
         data->vertexData[i].normal = unitNormal(normals[places[i]], data->vertexData[i].normal);
